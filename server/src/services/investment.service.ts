@@ -41,6 +41,7 @@ export interface HoldingWithPrice {
   snapshotDate: string;
   // Live price data (from price_cache)
   livePrice: number | null;
+  livePriceCurrency: string | null;
   previousClose: number | null;
   changePercent: number | null;
   priceUpdatedAt: string | null;
@@ -494,6 +495,7 @@ export async function getHoldings(): Promise<HoldingWithPrice[]> {
       portfolioPercentage: row.portfolioPercentage,
       snapshotDate: row.snapshotDate,
       livePrice: price?.currentPrice ?? null,
+      livePriceCurrency: price?.currency ?? null,
       previousClose: price?.previousClose ?? null,
       changePercent: price?.changePercent ?? null,
       priceUpdatedAt: price?.fetchedAt ?? null,

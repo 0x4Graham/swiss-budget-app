@@ -37,6 +37,7 @@ RUN pnpm install --frozen-lockfile --prod --filter server
 COPY --from=build /app/client/dist client/dist
 COPY --from=build /app/server/dist server/dist
 COPY --from=build /app/server/drizzle server/drizzle
+COPY --from=build /app/server/committee server/committee
 
 WORKDIR /app/server
 

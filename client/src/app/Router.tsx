@@ -6,6 +6,7 @@ const Transactions = lazy(() => import('@/pages/Transactions'));
 const Budget = lazy(() => import('@/pages/Budget'));
 const MonthlyOverview = lazy(() => import('@/pages/MonthlyOverview'));
 const Investments = lazy(() => import('@/pages/Investments'));
+const Committee = lazy(() => import('@/pages/Committee'));
 const Mortgage = lazy(() => import('@/pages/Mortgage'));
 const Pillar3a = lazy(() => import('@/pages/Pillar3a'));
 const Portfolio = lazy(() => import('@/pages/Portfolio'));
@@ -41,6 +42,7 @@ export function AppRouter() {
         <Route path="/subscriptions" element={<Subscriptions />} />
         <Route path="/portfolio" element={<Portfolio />} />
         <Route path="/investments" element={<Investments />} />
+        <Route path="/committee" element={<Committee />} />
         <Route path="/mortgage" element={<Mortgage />} />
         <Route path="/pillar3a" element={<Pillar3a />} />
         <Route path="/crypto" element={<Crypto />} />

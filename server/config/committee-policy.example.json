@@ -1,0 +1,6 @@
+{
+  "_comment": "Copy to committee-policy.local.json to change what the committee assumes about you. The local file is gitignored, and its values are sent to Anthropic with every rating.",
+  "horizonYears": 10,
+  "maxPositionPct": null,
+  "constraints": []
+}

@@ -26,6 +26,7 @@ import reviewRoutes from './routes/review.js';
 import reconciliationRoutes from './routes/reconciliation.js';
 import archiveRoutes from './routes/archive.js';
 import dataQualityRoutes from './routes/data-quality.js';
+import committeeRoutes from './routes/committee.js';
 import saxoRoutes from './routes/saxo.js';
 import { config } from './config.js';
 
@@ -87,6 +88,7 @@ app.use('/api/review', reviewRoutes);
 app.use('/api/reconciliation', reconciliationRoutes);
 app.use('/api/archive', archiveRoutes);
 app.use('/api/data-quality', dataQualityRoutes);
+app.use('/api/committee', committeeRoutes);
 
 // Unknown API paths are errors, not the SPA
 app.use('/api', (req, _res, next) => {

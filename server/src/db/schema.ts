@@ -367,3 +367,24 @@ export const saxoInstruments = sqliteTable('saxo_instruments', {
 }, (table) => [
   index('idx_saxo_instruments_isin').on(table.isin),
 ]);
+
+/** One row per role and run of the portfolio committee. The five rows of a run are written together. */
+export const committeeRatings = sqliteTable('committee_ratings', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  runId: text('run_id').notNull(),
+  /** ISIN, or the security name where there is none */
+  holdingKey: text('holding_key').notNull(),
+  role: text('role').notNull(),
+  action: text('action', { enum: ['BUY', 'HOLD', 'SELL', 'ABSTAIN'] }).notNull(),
+  score: real('score').notNull(),
+  confidence: real('confidence').notNull(),
+  /** The model's full answer, as validated by ratingSchema */
+  ratingJson: text('rating_json').notNull(),
+  /** Hash of the roles and owner policy: a rating made under other rules counts as outdated */
+  rulesHash: text('rules_hash').notNull(),
+  modelId: text('model_id').notNull(),
+  notes: text('notes').notNull(),
+  ratedAt: text('rated_at').notNull(),
+}, (table) => [
+  index('idx_committee_ratings_holding').on(table.holdingKey),
+]);

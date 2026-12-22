@@ -13,6 +13,7 @@ check them against your statements. Nothing here is financial or tax advice.
 - Automatic categorisation from built-in rules and from how you labelled the same merchant before
 - Joint accounts counted at 50%, shared bills, and bills spread over several months
 - Net worth across cash, investments, crypto, property, mortgage and Pillar 3a
+- Optional [portfolio committee](#portfolio-committee): AI second opinions on your holdings
 - Work expenses, monthly reports, reconciliation and data quality checks
 
 ## Supported imports
@@ -66,6 +67,27 @@ Open <http://localhost:3001>. The database is in `server/data/`, and migrations 
 - **Saxo** (optional): create an app in the Saxo developer portal, set the `SAXO_*` values, then open
   `/api/saxo/connect` once to give consent. The app only reads from Saxo.
 
+## Portfolio committee
+
+Four AI roles rate a holding: Quality and value, Growth, Skeptic, and Portfolio risk. A fifth, the Chair, reads their
+answers and sets the final view: buy, hold, sell, or no view. The page shows how each role voted, the strongest case
+against the holding, and what would change the view. These are research suggestions, not financial advice, and nothing is traded.
+
+It is off until you set `ANTHROPIC_API_KEY`. It only runs when you press **Rate**, which makes five model calls
+billed to your key.
+
+- **Evidence.** The committee cannot look anything up. It sees the holding's name, ISIN, ticker, type, price and share of your
+  portfolio, plus the notes you type in. Without facts in the notes, expect it to take no view.
+- **Rules.** Each role scores quality, valuation, growth, risk and sentiment from 0 to 10, with a separate confidence. The
+  code, not the model, turns the weighted score into a view: buy from 7, sell up to 3.5, none when confidence is below 50%.
+- **Agreement is weak evidence.** All roles use the same model and the same facts.
+- **Your policy** (optional): copy `server/config/committee-policy.example.json` to `committee-policy.local.json` to set your
+  horizon, a maximum position size and other constraints.
+- **Changing the roles:** edit the files in `server/committee/`. Earlier ratings are then marked as outdated, as are those
+  older than 28 days.
+
+`COMMITTEE_MODEL` picks the model. The default, Claude Opus 5.6, needs an Anthropic account with 30-day data retention.
+
 ## Security and privacy
 
 - Without a password the app only answers on this machine. To use it from anywhere else, set `AUTH_USERNAME` and
@@ -76,6 +98,8 @@ Open <http://localhost:3001>. The database is in `server/data/`, and migrations 
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
   (receives your wallet addresses) and Saxo. Ollama is used only on this machine unless you set
   `OLLAMA_ALLOW_REMOTE=true`.
+- The committee sends the details listed [above](#portfolio-committee) and your policy to Anthropic, only when you press **Rate**. It
+  does not send amounts, quantities or your other holdings.
 - Statements, databases and `.env` files are ignored by git. Check `git status` before you commit anyway.
 
 ## Known limitations
@@ -99,8 +123,9 @@ server/src/
   config.ts        every environment variable, typed
   parsers/         one statement importer per bank or broker
   services/        the calculations
-  external/        clients for Saxo, Zerion, Yahoo, Finnhub and exchange rates
+  external/        clients for Saxo, Zerion, Yahoo, Finnhub, Anthropic and exchange rates
   db/              Drizzle schema (migrations are in server/drizzle/)
+server/committee/  the committee's roles and their weights
 ```
 
 To try a change without touching your own data, point `DATABASE_PATH` at a copy of the database and run on other ports:

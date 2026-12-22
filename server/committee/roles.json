@@ -1,0 +1,27 @@
+[
+  {
+    "slug": "quality-value",
+    "name": "Quality and value",
+    "weights": { "quality": 0.35, "valuation": 0.35, "growth": 0.1, "risk": 0.15, "sentiment": 0.05 }
+  },
+  {
+    "slug": "growth",
+    "name": "Growth",
+    "weights": { "quality": 0.2, "valuation": 0.15, "growth": 0.5, "risk": 0.1, "sentiment": 0.05 }
+  },
+  {
+    "slug": "skeptic",
+    "name": "Skeptic",
+    "weights": { "quality": 0.2, "valuation": 0.3, "growth": 0.1, "risk": 0.3, "sentiment": 0.1 }
+  },
+  {
+    "slug": "portfolio-risk",
+    "name": "Portfolio risk",
+    "weights": { "quality": 0.15, "valuation": 0.1, "growth": 0.05, "risk": 0.65, "sentiment": 0.05 }
+  },
+  {
+    "slug": "chair",
+    "name": "Chair",
+    "weights": { "quality": 0.3, "valuation": 0.25, "growth": 0.2, "risk": 0.2, "sentiment": 0.05 }
+  }
+]

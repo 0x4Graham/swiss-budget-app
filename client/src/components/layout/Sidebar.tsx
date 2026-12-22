@@ -21,6 +21,7 @@ import {
   Wallet,
   Target,
   ChevronDown,
+  Users,
 } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
@@ -58,6 +59,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { path: '/portfolio', label: 'Portfolio', icon: Wallet, note: 'Net worth, line by line' },
       { path: '/investments', label: 'Investments', icon: TrendingUp, note: 'Holdings and prices' },
+      { path: '/committee', label: 'Committee', icon: Users, note: 'Second opinions on holdings' },
       { path: '/mortgage', label: 'Mortgage', icon: Home, note: 'Property financing' },
       { path: '/pillar3a', label: 'Pillar 3a', icon: Landmark, note: 'Tax-advantaged savings' },
       { path: '/crypto', label: 'Crypto', icon: Bitcoin, note: 'Wallet balances' },
