@@ -1,0 +1,10 @@
+packages:
+  - 'client'
+  - 'server'
+
+# Packages allowed to run install scripts. better-sqlite3 is left out on purpose: it ships
+# prebuilt binaries, and allowing it makes pnpm compile it (needs Python and a C++ compiler).
+onlyBuiltDependencies:
+  - esbuild
+ignoredBuiltDependencies:
+  - better-sqlite3

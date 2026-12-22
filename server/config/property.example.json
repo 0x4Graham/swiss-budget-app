@@ -1,0 +1,55 @@
+{
+  "_comment": "Copy to property.local.json and fill in your real figures. property.local.json is gitignored — no personal data belongs in this example file.",
+  "propertyName": "Example Street 1, 8000 Zurich (Stockwerkeigentum)",
+  "purchasePrice": 1000000,
+  "currentMarketValue": 1100000,
+  "ownershipShare": 0.5,
+  "annualAmortization": 10000,
+  "tranches": [
+    {
+      "tranche": 1,
+      "principal": 200000,
+      "interestRate": 0.015,
+      "rateType": "fixed",
+      "startDate": "2026-01-01",
+      "fixedRateEndDate": "2036-01-01",
+      "note": "Fixed-rate tranche"
+    },
+    {
+      "tranche": 2,
+      "principal": 500000,
+      "interestRate": 0.009,
+      "estimatedFullRate": 0.0115,
+      "rateType": "saron",
+      "startDate": "2026-01-01",
+      "fixedRateEndDate": null,
+      "note": "SARON tranche. interestRate is the MARGIN only; estimatedFullRate ≈ SARON 3M + margin"
+    }
+  ],
+  "pillar3a": {
+    "provider": "Example Provider",
+    "strategy": "Example 95",
+    "annualLimit": 7258.0,
+    "accounts": [
+      {
+        "accountNumber": "mortgage pillar3a",
+        "currentBalance": 10000.0,
+        "lastUpdated": "2026-01-01",
+        "annualContribution": 1200.0,
+        "ytdContribution": 1200.0,
+        "contributions": [
+          { "date": "2026-01-15", "amount": 600.0, "notes": "Jan standing order" },
+          { "date": "2026-02-15", "amount": 600.0, "notes": "Feb standing order" }
+        ]
+      },
+      {
+        "accountNumber": "mortgage pillar3a (partner)",
+        "currentBalance": 0,
+        "lastUpdated": "2026-01-01",
+        "annualContribution": 0,
+        "ytdContribution": 0,
+        "contributions": []
+      }
+    ]
+  }
+}

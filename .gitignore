@@ -1,0 +1,29 @@
+node_modules/
+dist/
+.pnpm-store/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+server/config/*.local.json
+.claude/settings.local.json
+
+# Personal financial data: never commit statements, exports or databases
+server/data/
+server/uploads/
+data/
+uploads/
+backups/
+*.db
+*.db-shm
+*.db-wal
+*.csv
+*.CSV
+*.pdf
+*.PDF
+*.xlsx
+*.XLSX
