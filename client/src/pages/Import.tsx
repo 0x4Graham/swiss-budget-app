@@ -29,10 +29,8 @@ export default function Import() {
       { result, importedAt: new Date().toISOString() },
       ...prev.slice(0, 9), // keep last 10
     ]);
-    // Invalidate transaction and related caches so other pages reflect the new data
-    queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    queryClient.invalidateQueries({ queryKey: ['monthly'] });
-    queryClient.invalidateQueries({ queryKey: ['networth'] });
+    // An import changes nearly every derived view (trends, budgets, reports, holdings), so refresh everything
+    void queryClient.invalidateQueries();
   }
 
   return (
