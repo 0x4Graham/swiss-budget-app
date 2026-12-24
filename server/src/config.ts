@@ -34,8 +34,8 @@ const schema = z.object({
   AUTH_DISABLED: bool,
 
   // ── LLM ─────────────────────────────────────────────────────────────────
-  /** Unset = Ollama features report disabled in Settings; the client still tries localhost. */
-  OLLAMA_URL: z.string().url().optional(),
+  /** A missing or blank URL disables all Ollama requests, including availability checks. */
+  OLLAMA_URL: optionalString.pipe(z.url({ protocol: /^https?$/ }).optional()),
   OLLAMA_MODEL: z.string().default('gemma4:e4b'),
   OLLAMA_ALLOW_REMOTE: bool,
 
@@ -76,7 +76,7 @@ export function configProblems(): string[] {
   const parsed = schema.safeParse(process.env);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
-      problems.push(`${issue.path.join('.')}=${JSON.stringify(process.env[String(issue.path[0])])}: ${issue.message}`);
+      problems.push(`${issue.path.join('.')}: ${issue.message}`);
     }
   }
   const c = config();

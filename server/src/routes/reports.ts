@@ -7,7 +7,6 @@ import * as ollama from '../services/ollama.service.js';
 import { logger } from '../utils/logger.js';
 import { validate } from '../middleware/validator.js';
 import { getIncomeAndInvested, getPersonalCosts, type PersonalCost } from '../services/monthly.service.js';
-import { config } from '../config.js';
 
 /** Inclusive last day for an exclusive YYYY-MM-01 month end. */
 function dayBefore(isoDate: string): string {
@@ -184,10 +183,7 @@ function fmt(n: number): string {
 }
 
 async function generateAICommentary(d: CommentaryInput): Promise<string[] | null> {
-  if (!ollama.isLocalEndpoint() && !config().OLLAMA_ALLOW_REMOTE) {
-    logger.info('Skipping AI commentary because Ollama is not configured as a local endpoint');
-    return null;
-  }
+  if (!ollama.isEnabled()) return null;
 
   const monthName = MONTH_NAMES[d.month - 1] ?? '';
 
