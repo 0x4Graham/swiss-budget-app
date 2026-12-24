@@ -141,9 +141,10 @@ that provider and requires both fields. The app never retries a failed request w
 
 ## Security and privacy
 
-- Without a password the app only answers on this machine. To use it from anywhere else, set `AUTH_USERNAME` and
-  `AUTH_PASSWORD` and put an HTTPS reverse proxy in front: the password is sent with every request and there is no
-  limit on login attempts.
+- Set both `AUTH_USERNAME` and `AUTH_PASSWORD` in production and when binding outside loopback.
+  The server refuses to start without them unless you explicitly opt out with `AUTH_DISABLED=true`.
+  Keep the app private. For remote use, put an HTTPS reverse proxy with login throttling in front.
+  The browser sends the password on every request.
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
   back up `server/data/` accordingly.
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
