@@ -28,6 +28,7 @@ check them against your statements. Nothing here is financial or tax advice.
 | ether.fi | CSV or XLSX |
 | VIAC | portfolio PDF |
 | Saxo | portfolio PDF, or the read-only OpenAPI |
+| Interactive Brokers | read-only [Flex Web Service](#interactive-brokers) |
 
 Before a portfolio PDF is imported, the app compares the rows it read with the total on the statement. If they
 differ, it shows the gap and imports nothing unless you accept it. The current Saxo report has no total that covers
@@ -97,6 +98,27 @@ Check the latest imported transactions and balances in an isolated restore befor
   `SAXO_*` values. Open `/api/saxo/connect` on the hostname in `SAXO_REDIRECT_URI` and finish consent in
   the same browser within ten minutes. Starting again replaces the pending consent in that browser.
 
+## Interactive Brokers
+
+The app reads positions and cash from a Flex report, which cannot place orders. In Client Portal:
+
+1. Under **Performance & Reports > Flex Queries**, create an **Activity Flex Query** with these sections.
+
+   | Section | Options | Fields |
+   |---|---|---|
+   | Open Positions | Summary | Currency, Asset Class, Symbol, Description, ISIN, Report Date, Quantity, Mark Price, Position Value, Cost Basis Price, Level of Detail |
+   | Cash Report | Currency Breakout | Currency, Ending Cash |
+
+2. Set the format to **XML**, models to **Optional**, the period to **Last Business Day** and the date format to
+   **yyyyMMdd**. Leave a breakout by day off.
+3. Enable the **Flex Web Service** and generate a token. It expires after six hours unless you choose a longer validity.
+4. Set `IBKR_FLEX_TOKEN` and `IBKR_FLEX_QUERY_ID` in `.env`, restart the server and press **Sync IBKR** on the Investments page.
+
+To sync on a schedule, send `POST /api/ibkr/sync`. Snapshots carry the date of the report. A report that fails or lacks
+a section or field changes nothing, and the message says what to fix. Without an exchange rate, positions count as 0
+and cash at face value. Portfolio marks both, as well as futures and CFDs, which count as 0 because their reported value
+is the size of the contract.
+
 ## Portfolio committee
 
 Four AI roles rate a holding: Quality and value, Growth, Skeptic, and Portfolio risk. A fifth, the Chair, reads their
@@ -156,7 +178,7 @@ that provider and requires both fields. The app never retries a failed request w
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
   back up `server/data/` accordingly.
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
-  (receives your wallet addresses) and Saxo.
+  (receives your wallet addresses), Saxo and Interactive Brokers.
 - With [budget AI](#budget-ai) enabled, categorisation and chat can send transaction details and questions
   to the model. Dashboard insights use balances. **Each monthly report fetch**, including archiving,
   sends spending and merchant names for commentary and may incur a charge with a paid provider.
@@ -187,7 +209,7 @@ server/src/
   config.ts        every environment variable, typed
   parsers/         one statement importer per bank or broker
   services/        the calculations
-  external/        clients for Saxo, Zerion, Yahoo, Finnhub, Anthropic and exchange rates
+  external/        clients for Saxo, Interactive Brokers, Zerion, Yahoo, Finnhub, Anthropic and exchange rates
   db/              Drizzle schema (migrations are in server/drizzle/)
 server/committee/  the committee's roles and their weights
 ```
