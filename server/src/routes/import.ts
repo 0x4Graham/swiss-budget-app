@@ -318,7 +318,6 @@ async function handleImport(
         total: result.total,
         imported: result.imported,
         duplicates: result.duplicates,
-        ...notes,
       },
       'Import completed',
     );
