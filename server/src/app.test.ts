@@ -65,6 +65,14 @@ describe('errors', () => {
     await request(app).post('/api/import/yuh').attach('file', Buffer.from('x'), { filename: 'a.exe', contentType: 'application/x-msdownload' }).expect(415);
     await request(app).post('/api/investments/preview/nobank').attach('file', Buffer.from('x'), 'a.pdf').expect(400);
   });
+
+  it('rejects unreadable workbooks before creating an account or recording a completed import', async () => {
+    const res = await request(app).post('/api/import/etherfi')
+      .attach('file', Buffer.from('PK incomplete'), 'test.xlsx').expect(422);
+    expect(res.body.error.code).toBe('PARSE_ERROR');
+    expect(db.select().from(schema.accounts).all()).toEqual([]);
+    expect(db.select().from(schema.importBatches).all()).toEqual([]);
+  });
 });
 
 describe('transaction export', () => {
