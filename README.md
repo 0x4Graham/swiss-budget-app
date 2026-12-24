@@ -80,6 +80,9 @@ Check the latest imported transactions and balances in an isolated restore befor
 
 `.env.example` lists the settings you are most likely to need. `server/src/config.ts` has all of them.
 
+- For passwordless use on a trusted machine, keep `HOST=127.0.0.1`. Even with `AUTH_DISABLED=true`,
+  the server accepts only local Host headers (`localhost`, `127.0.0.1` or `[::1]`) on a loopback listener.
+  This protection does not apply when you disable authentication on `0.0.0.0`, including inside Docker.
 - **`SELF_NAME_PATTERNS`**: your name as your banks write it, so transfers between your own accounts are not
   counted as spending.
 - **`SALARY_PATTERNS`**: your employer's name, so its payments are recognised as salary.
