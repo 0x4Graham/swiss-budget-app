@@ -6,8 +6,8 @@
  * rather than frozen at import time: tests and CLI scripts set process.env before
  * (or after) importing modules, and must keep working.
  *
- * `validateConfig()` runs once at startup (server + CLI scripts via load-env) and
- * reports every invalid value at once instead of failing deep inside a request.
+ * load-env reports configuration errors for CLI scripts. The server checks them
+ * again before opening a listener and refuses to start on invalid settings.
  */
 import { z } from 'zod';
 
@@ -34,10 +34,16 @@ const schema = z.object({
   AUTH_DISABLED: bool,
 
   // ── LLM ─────────────────────────────────────────────────────────────────
-  /** Unset = Ollama features report disabled in Settings; the client still tries localhost. */
-  OLLAMA_URL: z.string().url().optional(),
+  /** A missing or blank URL disables all Ollama requests, including availability checks. */
+  OLLAMA_URL: optionalString.pipe(z.url({ protocol: /^https?$/ }).optional()),
   OLLAMA_MODEL: z.string().default('gemma4:e4b'),
   OLLAMA_ALLOW_REMOTE: bool,
+
+  // Dedicated names prevent unrelated OpenAI credentials from enabling financial prompts.
+  OPENAI_COMPATIBLE_BASE_URL: optionalString,
+  OPENAI_COMPATIBLE_MODEL: optionalString,
+  OPENAI_COMPATIBLE_API_KEY: optionalString,
+  OPENAI_COMPATIBLE_ALLOW_REMOTE: bool,
 
   /** Turns on the portfolio committee. Rating a holding sends its details to Anthropic and is billed to this key. */
   ANTHROPIC_API_KEY: optionalString,
@@ -60,7 +66,7 @@ const schema = z.object({
 
 export type Config = z.infer<typeof schema>;
 
-/** Parsed view of the current environment. Invalid values fall back to defaults; see validateConfig. */
+/** Parsed view of the current environment. Invalid values fall back to defaults; see configProblems. */
 export function config(): Config {
   const parsed = schema.safeParse(process.env);
   if (parsed.success) return parsed.data;
@@ -76,12 +82,24 @@ export function configProblems(): string[] {
   const parsed = schema.safeParse(process.env);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
-      problems.push(`${issue.path.join('.')}=${JSON.stringify(process.env[String(issue.path[0])])}: ${issue.message}`);
+      problems.push(`${issue.path.join('.')}: ${issue.message}`);
     }
   }
   const c = config();
   if (c.NODE_ENV === 'production' && !c.AUTH_DISABLED && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD)) {
-    problems.push('AUTH_USERNAME/AUTH_PASSWORD missing in production (requests will get 503)');
+    problems.push('AUTH_USERNAME/AUTH_PASSWORD missing in production');
   }
   return problems;
+}
+
+/** Do not rely on a request's Host header to limit access to the local machine. */
+export function serverConfig(): Config {
+  // load-env already printed the individual configuration problems.
+  if (configProblems().length) throw new Error('Invalid server configuration');
+  const c = config();
+  const loopback = ['127.0.0.1', '::1', 'localhost'].includes(c.HOST.toLowerCase());
+  if (!loopback && !c.AUTH_DISABLED && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD)) {
+    throw new Error('Set AUTH_USERNAME and AUTH_PASSWORD before listening outside loopback');
+  }
+  return c;
 }

@@ -58,18 +58,44 @@ docker compose up -d --build
 
 Open <http://localhost:3001>. The database is in `server/data/`, and migrations run at every start.
 
+## Database backups
+
+SQLite can keep committed transactions in a separate write-ahead log. Copying just the database
+file can miss them, even after shutdown. Use the online backup while the app is running.
+
+For a local installation, run this from the repository root.
+
+```sh
+pnpm --filter server script src/scripts/backup.ts
+```
+
+For Docker, run this from the repository root with the app container running.
+
+```sh
+docker compose exec app node dist/scripts/backup.js
+```
+
+The command prints the new snapshot path. Each run creates a private directory next to the
+configured database (`server/data/` by default, mounted at `/app/server/data/` in Docker).
+Store the snapshot on separate encrypted storage. It includes any linked Saxo tokens.
+Check the latest imported transactions and balances in an isolated restore before relying on it.
+
 ## Configuration
 
 `.env.example` lists the settings you are most likely to need. `server/src/config.ts` has all of them.
 
+- For passwordless use on a trusted machine, keep `HOST=127.0.0.1`. Even with `AUTH_DISABLED=true`,
+  the server accepts only local Host headers (`localhost`, `127.0.0.1` or `[::1]`) on a loopback listener.
+  This protection does not apply when you disable authentication on `0.0.0.0`, including inside Docker.
 - **`SELF_NAME_PATTERNS`**: your name as your banks write it, so transfers between your own accounts are not
   counted as spending.
 - **`SALARY_PATTERNS`**: your employer's name, so its payments are recognised as salary.
 - **Property and Pillar 3a** (optional): copy `server/config/property.example.json` to `property.local.json`, fill it
   in, then run `pnpm --filter server script src/db/seed-mortgage.ts` and `src/db/seed-pillar3a.ts`. You can also enter
   the figures in the app.
-- **Saxo** (optional): create an app in the Saxo developer portal, set the `SAXO_*` values, then open
-  `/api/saxo/connect` once to give consent. The app only reads from Saxo.
+- For the optional **Saxo** integration, register a read-only app in the Saxo developer portal and set the
+  `SAXO_*` values. Open `/api/saxo/connect` on the hostname in `SAXO_REDIRECT_URI` and finish consent in
+  the same browser within ten minutes. Starting again replaces the pending consent in that browser.
 
 ## Portfolio committee
 
@@ -92,16 +118,50 @@ billed to your key.
 
 `COMMITTEE_MODEL` picks the model. The default, Claude Opus 5.6, needs an Anthropic account with 30-day data retention.
 
+## Budget AI
+
+Report chat, monthly commentary and dashboard insights share one model. The same model can categorise
+transactions via `POST /api/ai/categorize` and `POST /api/ai/categorize-batch` when rules have no match.
+The app's auto-categorise button uses only rules and merchant history. Budget AI is off by default.
+The portfolio committee uses its own Anthropic configuration.
+
+For a local OpenAI-compatible server running on port 8080 with the model alias `qwen4`, set these
+values in `.env` and restart the app server.
+
+```dotenv
+OPENAI_COMPATIBLE_BASE_URL=http://127.0.0.1:8080/v1
+OPENAI_COMPATIBLE_MODEL=qwen4
+```
+
+Use the API root and exact model ID for your server. The app sends non-streaming requests to
+`/chat/completions` with `max_completion_tokens` and reads the first reply's text. Choose a model
+that can answer within short limits. A reasoning model can spend the entire 30-token categorisation
+budget before returning any text. Set `OPENAI_COMPATIBLE_API_KEY` on the app server if it requires a bearer token.
+
+Settings shows **Model listed** when `/models` includes the configured ID. This check does not send
+a prompt. If the server omits the model list, Settings shows **Configured** and chat can still work.
+In Docker, use `.env.docker` and a host reachable from the container. Loopback addresses inside the
+container refer to the container itself.
+
+To use Ollama, leave both OpenAI-compatible fields above blank and set `OLLAMA_URL` to
+`http://localhost:11434` for a local installation. Setting either compatible field selects
+that provider and requires both fields. The app never retries a failed request with another provider.
+
 ## Security and privacy
 
-- Without a password the app only answers on this machine. To use it from anywhere else, set `AUTH_USERNAME` and
-  `AUTH_PASSWORD` and put an HTTPS reverse proxy in front: the password is sent with every request and there is no
-  limit on login attempts.
+- Set both `AUTH_USERNAME` and `AUTH_PASSWORD` in production and when binding outside loopback.
+  The server refuses to start without them unless you explicitly opt out with `AUTH_DISABLED=true`.
+  Keep the app private. For remote use, put an HTTPS reverse proxy with login throttling in front.
+  The browser sends the password on every request.
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
   back up `server/data/` accordingly.
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
-  (receives your wallet addresses) and Saxo. Ollama is used only on this machine unless you set
-  `OLLAMA_ALLOW_REMOTE=true`.
+  (receives your wallet addresses) and Saxo.
+- With [budget AI](#budget-ai) enabled, categorisation and chat can send transaction details and questions
+  to the model. Dashboard insights use balances. **Each monthly report fetch**, including archiving,
+  sends spending and merchant names for commentary and may incur a charge with a paid provider.
+  Local requests bypass proxies. The app refuses redirects. A remote OpenAI-compatible provider requires
+  HTTPS and `OPENAI_COMPATIBLE_ALLOW_REMOTE=true`. Remote Ollama requires `OLLAMA_ALLOW_REMOTE=true`.
 - The committee sends the details listed [above](#portfolio-committee) and your policy to Anthropic, only when you press **Rate**. It
   does not send amounts, quantities or your other holdings.
 - Statements, databases and `.env` files are ignored by git. Check `git status` before you commit anyway.

@@ -77,7 +77,7 @@ router.post('/categorize', validate(categorizeSchema, 'body'), async (req, res, 
 router.post('/categorize-batch', async (_req, res, next) => {
   try {
     // Rules and merchant history first (also carries over shares/spreads/type fixes),
-    // then the local model for whatever is still unknown.
+    // then the configured model for whatever is still unknown.
     const auto = await autoCategorize();
 
     const uncategorized = await db

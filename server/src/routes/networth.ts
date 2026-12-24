@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { calculateNetWorth, getPortfolioOverview, takeSnapshot, getHistory, getNetWorthProjection, getNetWorthAttribution } from '../services/networth.service.js';
-import * as ollama from '../services/ollama.service.js';
+import * as llm from '../services/llm.service.js';
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { and, eq } from 'drizzle-orm';
@@ -141,15 +141,16 @@ Consider:
 
 Output ONLY the JSON lines, nothing else.`;
 
-    const response = await ollama.generate(prompt, { temperature: 0.4, maxTokens: 800 });
+    const response = await llm.generate(prompt, { temperature: 0.4, maxTokens: 800 });
 
-    let insights: Array<{ severity: string; title: string; description: string }> = [];
+    const insights: Array<{ severity: string; title: string; description: string }> = [];
     if (response) {
       const lines = response.split('\n').filter(l => l.trim().startsWith('{'));
       for (const line of lines) {
         try {
           const obj = JSON.parse(line.trim());
-          if (obj.severity && obj.title && obj.description) {
+          if (obj.severity && typeof obj.title === 'string' && obj.title.trim() &&
+              typeof obj.description === 'string' && obj.description.trim()) {
             insights.push({
               severity: ['warning', 'positive', 'info'].includes(obj.severity) ? obj.severity : 'info',
               title: obj.title,
@@ -161,8 +162,9 @@ Output ONLY the JSON lines, nothing else.`;
     }
 
     if (insights.length === 0) {
-      // Fallback rule-based insights
-      insights = generateFallbackHealth(summary);
+      // A temporary model outage must not suppress the next assessment for 24 hours.
+      res.json({ success: true, data: generateFallbackHealth(summary) });
+      return;
     }
 
     // Cache the result (year=0, month=0 means "net worth health")

@@ -32,12 +32,12 @@ import { config } from './config.js';
 
 const app = express();
 
-// Middleware
+// Check Host before CORS can answer a preflight.
+app.use(localHostOnly);
 app.use(cors({
   origin: config().CLIENT_URL ?? 'http://localhost:5173',
   credentials: true,
 }));
-app.use(localHostOnly);
 app.use(basicAuth);
 app.use(sameOriginWrites);
 app.use(express.json({ limit: '10mb' }));
@@ -98,7 +98,7 @@ app.use('/api', (req, _res, next) => {
 // SPA fallback — serve index.html for non-API routes
 if (existsSync(clientDist)) {
   app.get('/{*splat}', (_req, res) => {
-    res.sendFile(resolve(clientDist, 'index.html'));
+    res.sendFile('index.html', { root: clientDist });
   });
 }
 

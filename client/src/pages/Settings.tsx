@@ -94,25 +94,31 @@ function ApiKeysTab() {
     queryKey: ['settings'],
     queryFn: fetchSettings,
   });
+  const features = settings?.features;
+  const provider = features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
   return (
     <div className="flex flex-col gap-6">
       <div>
         <h2 className="mb-1 text-sm font-semibold text-stone-700">External Service Status</h2>
         <div className="mt-3 flex flex-col gap-2">
           {[
-            { label: 'Finnhub (price data)', enabled: settings?.features.finnhubEnabled },
-            { label: 'Zerion (crypto positions)', enabled: settings?.features.zerionEnabled },
-            { label: 'Ollama (AI categorisation)', enabled: settings?.features.ollamaEnabled },
+            { label: 'Finnhub (price data)', enabled: features?.finnhubEnabled },
+            { label: 'Zerion (crypto positions)', enabled: features?.zerionEnabled },
+            {
+              label: features?.aiEnabled && features.aiModel ? `${provider} · ${features.aiModel}` : `${provider} (AI)`,
+              enabled: features?.aiEnabled,
+              status: features?.aiModelListed ? 'Model listed' : 'Configured',
+            },
           ].map((item) => (
             <div
               key={item.label}
-              className="flex items-center justify-between rounded-lg border border-stone-200 bg-white px-4 py-3"
+              className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white px-4 py-3"
             >
-              <span className="text-sm text-stone-700">{item.label}</span>
+              <span className="min-w-0 wrap-anywhere text-sm text-stone-700">{item.label}</span>
               {item.enabled ? (
                 <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-600">
                   <CheckCircle2 className="size-3.5" />
-                  Connected
+                  {item.status ?? 'Connected'}
                 </span>
               ) : (
                 <span className="flex items-center gap-1.5 text-xs font-medium text-stone-400">
@@ -126,11 +132,11 @@ function ApiKeysTab() {
       </div>
 
       <div>
-        <h2 className="mb-1 text-sm font-semibold text-stone-700">Configure API Keys</h2>
+        <h2 className="mb-1 text-sm font-semibold text-stone-700">Configure Services</h2>
         <p className="text-xs text-stone-500">
-          Set <code className="font-mono">FINNHUB_API_KEY</code>, <code className="font-mono">ZERION_API_KEY</code> or{' '}
-          <code className="font-mono">OLLAMA_URL</code> in the server&apos;s <code className="font-mono">.env</code> file
-          (<code className="font-mono">.env.docker</code> for Docker), then restart the server.
+          Set <code>FINNHUB_API_KEY</code> or <code>ZERION_API_KEY</code> in <code>.env</code> (<code>.env.docker</code>{' '}
+          for Docker). For AI, set <code>OLLAMA_URL</code> or both <code>OPENAI_COMPATIBLE_BASE_URL</code> and{' '}
+          <code>OPENAI_COMPATIBLE_MODEL</code>. Restart the server after changing settings.
         </p>
       </div>
 
@@ -238,11 +244,9 @@ function ExportTab() {
       <div className="rounded-xl border border-stone-200 bg-stone-50 p-5">
         <p className="text-sm text-stone-600 font-medium">Database Backup</p>
         <p className="mt-1 text-xs text-stone-500">
-          The SQLite database file is located at{' '}
-          <code className="rounded bg-stone-200 px-1 py-0.5 font-mono text-xs">
-            server/data/budget.db
-          </code>
-          . Copy this file to back up all your data.
+          Use the backup command in the README to create a complete SQLite snapshot.
+          Copying the database file alone can miss recent transactions.
+          Keep backups encrypted because they include financial data and any linked Saxo tokens.
         </p>
       </div>
     </div>

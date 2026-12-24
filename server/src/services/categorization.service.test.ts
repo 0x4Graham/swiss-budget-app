@@ -10,7 +10,7 @@ const testDir = await vi.hoisted(async () => {
 });
 
 const generate = vi.hoisted(() => vi.fn(async () => null));
-vi.mock('./ollama.service.js', () => ({ generate }));
+vi.mock('./llm.service.js', () => ({ generate }));
 
 import { db, sqlite } from '../db/connection.js';
 import * as schema from '../db/schema.js';

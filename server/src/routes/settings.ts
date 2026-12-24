@@ -2,13 +2,16 @@ import { Router } from 'express';
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { desc } from 'drizzle-orm';
-import * as ollamaService from '../services/ollama.service.js';
+import * as llm from '../services/llm.service.js';
 import { annualLimitFor } from '../services/pillar3a.service.js';
 import { config } from '../config.js';
 
 const router = Router();
 
 router.get('/', async (_req, res) => {
+  const model = llm.modelSettings();
+  const aiModelListed = await llm.isAvailable();
+  const ollama = model.aiProvider === 'ollama';
   res.json({
     success: true,
     data: {
@@ -18,10 +21,12 @@ router.get('/', async (_req, res) => {
       features: {
         zerionEnabled: !!process.env.ZERION_API_KEY,
         finnhubEnabled: !!process.env.FINNHUB_API_KEY,
-        ollamaEnabled: !!config().OLLAMA_URL,
+        ...model,
+        aiModelListed,
+        ollamaEnabled: ollama && model.aiEnabled,
         ollamaModel: config().OLLAMA_MODEL,
         ollamaLocalOnly: !config().OLLAMA_ALLOW_REMOTE,
-        ollamaAvailable: await ollamaService.isAvailable(),
+        ollamaAvailable: ollama && aiModelListed,
       },
     },
   });
