@@ -18,7 +18,7 @@ router.get('/', async (_req, res) => {
       features: {
         zerionEnabled: !!process.env.ZERION_API_KEY,
         finnhubEnabled: !!process.env.FINNHUB_API_KEY,
-        ollamaEnabled: !!config().OLLAMA_URL,
+        ollamaEnabled: ollamaService.isEnabled(),
         ollamaModel: config().OLLAMA_MODEL,
         ollamaLocalOnly: !config().OLLAMA_ALLOW_REMOTE,
         ollamaAvailable: await ollamaService.isAvailable(),

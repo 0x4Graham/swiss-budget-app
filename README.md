@@ -96,8 +96,10 @@ billed to your key.
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
   back up `server/data/` accordingly.
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
-  (receives your wallet addresses) and Saxo. Ollama is used only on this machine unless you set
-  `OLLAMA_ALLOW_REMOTE=true`.
+  (receives your wallet addresses) and Saxo.
+- Leave `OLLAMA_URL` blank to disable Ollama. Setting it (e.g. `http://localhost:11434`) enables AI categorisation
+  and chat. Opening the dashboard or a report can then send balances, spending and merchant names to the model.
+  Local requests bypass proxies and refuse redirects. A remote server also requires `OLLAMA_ALLOW_REMOTE=true`.
 - The committee sends the details listed [above](#portfolio-committee) and your policy to Anthropic, only when you press **Rate**. It
   does not send amounts, quantities or your other holdings.
 - Statements, databases and `.env` files are ignored by git. Check `git status` before you commit anyway.

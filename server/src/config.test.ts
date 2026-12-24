@@ -27,7 +27,21 @@ describe('config', () => {
     process.env.OLLAMA_MODEL = 'test-model';
     expect(config().PORT).toBe(3001);
     expect(config().OLLAMA_MODEL).toBe('test-model');
-    expect(configProblems().some((p) => p.startsWith('PORT='))).toBe(true);
+    expect(configProblems().some((p) => p.startsWith('PORT:'))).toBe(true);
+  });
+
+  it('accepts a blank Ollama URL as disabled', () => {
+    process.env.OLLAMA_URL = '  ';
+    expect(config().OLLAMA_URL).toBeUndefined();
+    expect(configProblems().some((p) => p.includes('OLLAMA_URL'))).toBe(false);
+  });
+
+  it('reports an invalid Ollama URL without logging its value', () => {
+    process.env.OLLAMA_URL = 'invalid-url/secret-marker';
+    expect(config().OLLAMA_URL).toBeUndefined();
+    const problems = configProblems();
+    expect(problems.some((p) => p.startsWith('OLLAMA_URL:'))).toBe(true);
+    expect(problems.join('\n')).not.toContain('secret-marker');
   });
 
   it('flags missing auth in production', () => {
