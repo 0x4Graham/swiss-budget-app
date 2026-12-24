@@ -175,7 +175,7 @@ that provider and requires both fields. The app never retries a failed request w
 - Unrealised profit uses today's exchange rate for the purchase price too, so it leaves out currency gains and losses.
 - A broker PDF that lists nothing at all, not even cash, does not clear the old positions. One that lists only cash does.
 - A Bitcoin sync stops after at least 20 unused addresses in a row, like most wallets. It checks at most 1,000 receiving
-  and 1,000 change addresses per key and fails if that is not enough.
+  and 1,000 change addresses per address type and fails if that is not enough.
 - Only Swisscard bills are recognised as credit card payments. Bills of other cards count as spending.
 
 ## Development
