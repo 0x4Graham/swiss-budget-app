@@ -86,8 +86,9 @@ Check the latest imported transactions and balances in an isolated restore befor
 - **Property and Pillar 3a** (optional): copy `server/config/property.example.json` to `property.local.json`, fill it
   in, then run `pnpm --filter server script src/db/seed-mortgage.ts` and `src/db/seed-pillar3a.ts`. You can also enter
   the figures in the app.
-- **Saxo** (optional): create an app in the Saxo developer portal, set the `SAXO_*` values, then open
-  `/api/saxo/connect` once to give consent. The app only reads from Saxo.
+- For the optional **Saxo** integration, register a read-only app in the Saxo developer portal and set the
+  `SAXO_*` values. Open `/api/saxo/connect` on the hostname in `SAXO_REDIRECT_URI` and finish consent in
+  the same browser within ten minutes. Starting again replaces the pending consent in that browser.
 
 ## Portfolio committee
 
