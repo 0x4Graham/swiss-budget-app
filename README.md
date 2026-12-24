@@ -97,6 +97,14 @@ Check the latest imported transactions and balances in an isolated restore befor
   `SAXO_*` values. Open `/api/saxo/connect` on the hostname in `SAXO_REDIRECT_URI` and finish consent in
   the same browser within ten minutes. Starting again replaces the pending consent in that browser.
 
+## Monthly report figures
+
+The server calculates amounts, comparisons and both category shares (of spending and of income).
+A dash indicates a missing or non-positive denominator. For commentary and report chat, the model
+ranks server-written statements and suggestions. The server validates the selection and falls back
+to calculated facts when the model is unavailable or returns invalid output. Questions outside
+the report's available facts may go unanswered.
+
 ## Portfolio committee
 
 Four AI roles rate a holding: Quality and value, Growth, Skeptic, and Portfolio risk. A fifth, the Chair, reads their
@@ -134,7 +142,8 @@ OPENAI_COMPATIBLE_MODEL=qwen4
 ```
 
 Use the API root and exact model ID for your server. The app sends non-streaming requests to
-`/chat/completions` with `max_completion_tokens` and reads the first reply's text. Choose a model
+`/chat/completions` with `max_completion_tokens` and reads the first reply's text. Monthly reports and
+report chat also send a JSON schema in `response_format`. Choose a model
 that can answer within short limits. A reasoning model can spend the entire 30-token categorisation
 budget before returning any text. Set `OPENAI_COMPATIBLE_API_KEY` on the app server if it requires a bearer token.
 

@@ -51,6 +51,15 @@ describe('Ollama', () => {
     }
   });
 
+  it('passes the requested response schema to Ollama without changing its chat options', async () => {
+    const responseSchema = { type: 'object', properties: { picks: { type: 'array' } } };
+    await chat(messages, { responseSchema, maxTokens: 512 });
+    expect(axios.post).toHaveBeenCalledWith('/api/chat', {
+      model: 'test-model', messages, stream: false, think: false,
+      format: responseSchema, options: { temperature: 0.3, num_predict: 512 },
+    }, expect.anything());
+  });
+
   it('only uses a remote model after explicit opt-in and keeps URLs out of warnings', async () => {
     const warn = vi.spyOn(logger, 'warn');
     vi.stubEnv('OLLAMA_URL', `https://remote.invalid/${marker}`);
@@ -88,6 +97,15 @@ describe('OpenAI-compatible models', () => {
       model: 'test-chat', messages, stream: false, max_completion_tokens: 30,
     }, direct);
     expect(vi.mocked(axios.post).mock.calls[0]?.[2]?.headers).toBeUndefined();
+  });
+
+  it('requests strict structured output only when a schema is given', async () => {
+    const schema = { type: 'object', properties: { picks: { type: 'array' } } };
+    await chat(messages, { responseSchema: schema, maxTokens: 512 });
+    expect(axios.post).toHaveBeenCalledWith('/chat/completions', {
+      model: 'test-chat', messages, stream: false, max_completion_tokens: 512,
+      response_format: { type: 'json_schema', json_schema: { name: 'selection', strict: true, schema } },
+    }, expect.anything());
   });
 
   it.each([
