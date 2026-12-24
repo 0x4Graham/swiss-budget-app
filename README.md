@@ -93,6 +93,9 @@ Check the latest imported transactions and balances in an isolated restore befor
 - **Property and Pillar 3a** (optional): copy `server/config/property.example.json` to `property.local.json`, fill it
   in, then run `pnpm --filter server script src/db/seed-mortgage.ts` and `src/db/seed-pillar3a.ts`. You can also enter
   the figures in the app.
+- To track **Bitcoin**, add the extended public key (`xpub`, `ypub` or `zpub`) of each account on the Crypto page and press
+  **Sync**. No API key is needed. Hardware wallets keep one account per address type, each with its own key. Multisig
+  and testnet keys are not supported.
 - For the optional **Saxo** integration, register a read-only app in the Saxo developer portal and set the
   `SAXO_*` values. Open `/api/saxo/connect` on the hostname in `SAXO_REDIRECT_URI` and finish consent in
   the same browser within ten minutes. Starting again replaces the pending consent in that browser.
@@ -156,7 +159,8 @@ that provider and requires both fields. The app never retries a failed request w
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
   back up `server/data/` accordingly.
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
-  (receives your wallet addresses) and Saxo.
+  (receives your wallet addresses) and Saxo. Bitcoin balances and prices come from blockchain.info, which receives the
+  addresses derived from your key and can link them to each other, but never receives the key.
 - With [budget AI](#budget-ai) enabled, categorisation and chat can send transaction details and questions
   to the model. Dashboard insights use balances. **Each monthly report fetch**, including archiving,
   sends spending and merchant names for commentary and may incur a charge with a paid provider.
@@ -170,6 +174,8 @@ that provider and requires both fields. The app never retries a failed request w
 
 - Unrealised profit uses today's exchange rate for the purchase price too, so it leaves out currency gains and losses.
 - A broker PDF that lists nothing at all, not even cash, does not clear the old positions. One that lists only cash does.
+- A Bitcoin sync stops after at least 20 unused addresses in a row, like most wallets. It checks at most 1,000 receiving
+  and 1,000 change addresses per key and fails if that is not enough.
 - Only Swisscard bills are recognised as credit card payments. Bills of other cards count as spending.
 
 ## Development
@@ -187,7 +193,7 @@ server/src/
   config.ts        every environment variable, typed
   parsers/         one statement importer per bank or broker
   services/        the calculations
-  external/        clients for Saxo, Zerion, Yahoo, Finnhub, Anthropic and exchange rates
+  external/        clients for Saxo, Zerion, blockchain.info, Yahoo, Finnhub, Anthropic and exchange rates
   db/              Drizzle schema (migrations are in server/drizzle/)
 server/committee/  the committee's roles and their weights
 ```
