@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   XCircle,
 } from 'lucide-react';
+import { AiProvider } from '@/components/settings/AiProvider';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { useQuery } from '@tanstack/react-query';
 import { fetchSettings, fetchFxRates } from '@/api/settings';
@@ -95,7 +96,8 @@ function ApiKeysTab() {
     queryFn: fetchSettings,
   });
   const features = settings?.features;
-  const provider = features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
+  const chatGpt = features?.aiProvider === 'chatgpt';
+  const provider = chatGpt ? 'ChatGPT plan' : features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -106,8 +108,9 @@ function ApiKeysTab() {
             { label: 'Zerion (crypto positions)', enabled: features?.zerionEnabled },
             {
               label: features?.aiEnabled && features.aiModel ? `${provider} · ${features.aiModel}` : `${provider} (AI)`,
-              enabled: features?.aiEnabled,
-              status: features?.aiModelListed ? 'Model listed' : 'Configured',
+              enabled: chatGpt ? features?.aiModelListed : features?.aiEnabled,
+              status: chatGpt ? 'Signed in' : features?.aiModelListed ? 'Model listed' : 'Configured',
+              off: chatGpt ? 'Not signed in' : undefined,
             },
           ].map((item) => (
             <div
@@ -123,7 +126,7 @@ function ApiKeysTab() {
               ) : (
                 <span className="flex items-center gap-1.5 text-xs font-medium text-stone-400">
                   <XCircle className="size-3.5" />
-                  Not configured
+                  {item.off ?? 'Not configured'}
                 </span>
               )}
             </div>
@@ -136,9 +139,11 @@ function ApiKeysTab() {
         <p className="text-xs text-stone-500">
           Set <code>FINNHUB_API_KEY</code> or <code>ZERION_API_KEY</code> in <code>.env</code> (<code>.env.docker</code>{' '}
           for Docker). For AI, set <code>OLLAMA_URL</code> or both <code>OPENAI_COMPATIBLE_BASE_URL</code> and{' '}
-          <code>OPENAI_COMPATIBLE_MODEL</code>. Restart the server after changing settings.
+          <code>OPENAI_COMPATIBLE_MODEL</code>, or <code>BUDGET_AI_PROVIDER=chatgpt</code>. Restart the server after changing settings.
         </p>
       </div>
+
+      <AiProvider />
 
       {/* Exchange rates */}
       <FxRatesSection />

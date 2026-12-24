@@ -413,7 +413,7 @@ Use the figures above for totals and percentages. When asked how much is left, u
     ];
 
     const { aiProvider, aiEnabled } = llm.modelSettings();
-    if (!aiEnabled || (aiProvider === 'ollama' && !await llm.isAvailable())) {
+    if (!aiEnabled || (aiProvider !== 'openai-compatible' && !await llm.isAvailable())) {
       res.json({
         success: true,
         data: { answer: 'AI assistant is currently unavailable. Check your model settings.' },
