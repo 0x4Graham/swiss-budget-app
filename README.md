@@ -29,6 +29,10 @@ check them against your statements. Nothing here is financial or tax advice.
 | VIAC | portfolio PDF |
 | Saxo | portfolio PDF, or the read-only OpenAPI |
 
+Before a portfolio PDF is imported, the app compares the rows it read with the total on the statement. If they
+differ, it shows the gap and imports nothing unless you accept it. The current Saxo report has no total that covers
+only the positions, so compare that one yourself.
+
 Banks change their export formats without notice. If a file no longer imports, please open an issue with a
 **made-up** sample, never a real statement.
 
