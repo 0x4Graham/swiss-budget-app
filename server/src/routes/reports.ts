@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { and, gte, lt, eq } from 'drizzle-orm';
-import * as ollama from '../services/ollama.service.js';
+import * as llm from '../services/llm.service.js';
 import { logger } from '../utils/logger.js';
 import { validate } from '../middleware/validator.js';
 import { getIncomeAndInvested, getPersonalCosts, type PersonalCost } from '../services/monthly.service.js';
@@ -183,7 +183,7 @@ function fmt(n: number): string {
 }
 
 async function generateAICommentary(d: CommentaryInput): Promise<string[] | null> {
-  if (!ollama.isEnabled()) return null;
+  if (!llm.isEnabled()) return null;
 
   const monthName = MONTH_NAMES[d.month - 1] ?? '';
 
@@ -225,18 +225,18 @@ RULES:
 - Output each insight on its own line, separated by newlines
 - No headers, no intro, no conclusion — just the insights`;
 
-  logger.info('Requesting AI commentary from Ollama...');
-  const response = await ollama.generate(prompt, { temperature: 0.5, maxTokens: 800 });
+  logger.info('Requesting AI commentary');
+  const response = await llm.generate(prompt, { temperature: 0.5, maxTokens: 800 });
   if (!response) {
-    logger.warn('Ollama returned no response for commentary');
+    logger.warn('Model returned no response for commentary');
     return null;
   }
 
-  logger.info({ responseLength: response.length }, 'Ollama commentary response');
+  logger.info({ responseLength: response.length }, 'AI commentary response');
 
   const lines = response
     .split('\n')
-    .map((l) => l.replace(/^[-•*\d.)\s]+/, '').trim())
+    .map((l) => l.trim().replace(/^(?:[-•*]|\d+[.)])\s+/, ''))
     .filter((l) => l.length > 20);
 
   logger.info({ lineCount: lines.length }, 'Parsed AI commentary lines');
@@ -394,7 +394,7 @@ FINANCIAL SUMMARY:
 - Spending: ${fmt(spending)}
 - Invested: ${fmt(invested)}
 - Saved: ${fmt(saved)}
-- Savings Rate: ${savingsRate.toFixed(1)}%
+- Savings rate (percentage of income left after spending): ${savingsRate.toFixed(1)}%
 - Total Transactions: ${rows.length}
 
 SPENDING BY CATEGORY:
@@ -403,7 +403,7 @@ ${categoryBreakdown}
 TOP MERCHANTS:
 ${topMerchants}
 
-Answer their questions based on this data. Be specific with CHF amounts. Keep responses concise (2-4 sentences unless they ask for detail). Use a conversational, friendly tone. If they ask about something not in the data, say so honestly.`;
+Use the figures above for totals and percentages. When asked how much is left, use the saved amount or savings rate. Be specific with CHF amounts. Keep responses concise (2-4 sentences unless they ask for detail). Use a conversational, friendly tone. If they ask about something not in the data, say so honestly.`;
 
     // Build messages array with conversation history
     const messages = [
@@ -412,16 +412,16 @@ Answer their questions based on this data. Be specific with CHF amounts. Keep re
       { role: 'user' as const, content: question },
     ];
 
-    const available = await ollama.isAvailable();
-    if (!available) {
+    const { aiProvider, aiEnabled } = llm.modelSettings();
+    if (!aiEnabled || (aiProvider === 'ollama' && !await llm.isAvailable())) {
       res.json({
         success: true,
-        data: { answer: 'AI assistant is currently unavailable. Make sure Ollama is running.' },
+        data: { answer: 'AI assistant is currently unavailable. Check your model settings.' },
       });
       return;
     }
 
-    const answer = await ollama.chat(messages, { temperature: 0.5, maxTokens: 512 });
+    const answer = await llm.chat(messages, { temperature: 0.5, maxTokens: 512 });
 
     res.json({
       success: true,

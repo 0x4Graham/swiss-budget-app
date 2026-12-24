@@ -63,7 +63,7 @@ export function ReportChat({ year, month, monthName }: Props) {
     } catch {
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: 'Sorry, something went wrong. Check that the server and Ollama are running.' },
+        { role: 'assistant', content: 'Could not load a reply. Check the server and your AI provider settings.' },
       ]);
     } finally {
       setIsLoading(false);

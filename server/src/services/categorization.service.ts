@@ -3,7 +3,7 @@ import * as schema from '../db/schema.js';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { CategoryResult } from '../types/index.js';
 import { logger } from '../utils/logger.js';
-import * as ollama from './ollama.service.js';
+import * as llm from './llm.service.js';
 import { buildMerchantProfiles, isAlwaysWorkMerchant, mayRetype, merchantKey, type MerchantProfile } from './merchant-memory.js';
 
 // -------------------------
@@ -164,7 +164,7 @@ export async function categorize(
   const known = await categorizeDeterministic(tx, profiles);
   if (known) return known;
 
-  // Last resort: ask the local model.
+  // Last resort: ask the configured model.
   return categorizeWithAI(tx);
 }
 
@@ -291,7 +291,7 @@ Transaction details:
 
 Respond with ONLY the category name, nothing else. If unsure, respond with the best guess.`;
 
-  const response = await ollama.generate(prompt, { temperature: 0.1, maxTokens: 30 });
+  const response = await llm.generate(prompt, { temperature: 0.1, maxTokens: 30 });
   if (!response) return null;
 
   // Clean the response and validate it's a known category
@@ -301,7 +301,7 @@ Respond with ONLY the category name, nothing else. If unsure, respond with the b
   );
 
   if (matched) {
-    logger.info({ txId: tx.id, category: matched, raw: cleaned }, 'AI categorized transaction');
+    logger.info({ txId: tx.id, category: matched }, 'AI categorized transaction');
     return { category: matched, confidence: 0.7, source: 'ai' };
   }
 
@@ -311,11 +311,11 @@ Respond with ONLY the category name, nothing else. If unsure, respond with the b
   );
 
   if (partial) {
-    logger.info({ txId: tx.id, category: partial, raw: cleaned }, 'AI categorized transaction (partial match)');
+    logger.info({ txId: tx.id, category: partial }, 'AI categorized transaction (partial match)');
     return { category: partial, confidence: 0.6, source: 'ai' };
   }
 
-  logger.warn({ txId: tx.id, raw: cleaned }, 'AI returned unknown category');
+  logger.warn({ txId: tx.id }, 'AI returned unknown category');
   return null;
 }
 

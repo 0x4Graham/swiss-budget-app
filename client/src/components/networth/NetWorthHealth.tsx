@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TrendingUp, AlertTriangle, Info, Sparkles, RefreshCw, Shield } from 'lucide-react';
-import { api } from '@/api/client';
+import { AI_TIMEOUT_MS, api } from '@/api/client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -89,7 +89,7 @@ export function NetWorthHealth() {
       if (shouldRefresh) params.refresh = 'true';
       const res = await api.get<{ success: boolean; data: HealthInsight[] }>(
         '/networth/health',
-        { params, timeout: 90000 },
+        { params, timeout: AI_TIMEOUT_MS },
       );
       return res.data.data;
     },
