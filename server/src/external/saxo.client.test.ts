@@ -81,9 +81,10 @@ it('reports a request that got no response', async () => {
   expect(err.message).toBe('Saxo token request failed: no response timeout of 30000ms exceeded');
 });
 
-it('keeps a secret echoed by Saxo out of the logged error', async () => {
+it('keeps the secret out of the error, also when Saxo echoes it', async () => {
   post.mockRejectedValue(refusal(401, { error: `unknown client ${SENTINEL}` }));
-  const logged = JSON.stringify(safeError(await exchangeError()));
-  expect(logged).toContain('unknown client [REDACTED]');
-  expect(logged).not.toContain(SENTINEL);
+  const err = await exchangeError();
+  expect(err.message).toBe('Saxo token request failed: 401 {"error":"unknown client [REDACTED]"}');
+  expect(err.cause).toBeUndefined();
+  expect(JSON.stringify(safeError(err))).not.toContain(SENTINEL);
 });

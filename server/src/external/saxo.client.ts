@@ -29,6 +29,7 @@ import * as schema from '../db/schema.js';
 import { eq } from 'drizzle-orm';
 import { logger } from '../utils/logger.js';
 import { config } from '../config.js';
+import { redactText } from '../utils/safe-error.js';
 
 const ENVIRONMENTS = {
   live: {
@@ -96,8 +97,8 @@ export class SaxoTokenError extends Error {
   /** Saxo's HTTP status, or null when no response arrived. */
   readonly status: number | null;
 
-  constructor(status: number | null, detail: string, options?: ErrorOptions) {
-    super(`Saxo token request failed: ${status ?? 'no response'} ${detail}`, options);
+  constructor(status: number | null, detail: string) {
+    super(`Saxo token request failed: ${status ?? 'no response'} ${detail}`);
     this.name = 'SaxoTokenError';
     this.status = status;
   }
@@ -180,13 +181,10 @@ class SaxoClient {
       });
       return data;
     } catch (err) {
-      if (!(err instanceof AxiosError)) throw new SaxoTokenError(null, String(err), { cause: err });
+      // Not chained as the cause: the request inside carries the app secret.
+      if (!(err instanceof AxiosError)) throw new SaxoTokenError(null, redactText(String(err)));
       const { response } = err;
-      throw new SaxoTokenError(
-        response?.status ?? null,
-        response ? tokenErrorDetail(response.data) : err.message,
-        { cause: err }
-      );
+      throw new SaxoTokenError(response?.status ?? null, redactText(response ? tokenErrorDetail(response.data) : err.message));
     }
   }
 
