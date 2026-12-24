@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import axios from 'axios';
 
 const dir = await vi.hoisted(async () => {
   const { createTempDbDir } = await import('./test-utils/db.js');
@@ -95,4 +96,70 @@ it('detects salary only from the configured employer names', () => {
   vi.stubEnv('SALARY_PATTERNS', 'acme\\s*ag, other gmbh');
   expect(isSalaryText('ACME AG December')).toBe(true);
   expect(isSalaryText('Someone else')).toBe(false);
+});
+
+describe('OpenAI-compatible models', () => {
+  const secret = 'synthetic-provider-key';
+  const completion = (content: string) => ({ data: { choices: [{ message: { content } }] } });
+
+  beforeEach(() => {
+    vi.stubEnv('OPENAI_COMPATIBLE_BASE_URL', 'http://localhost:8080/private/v1');
+    vi.stubEnv('OPENAI_COMPATIBLE_MODEL', 'test-chat');
+    vi.stubEnv('OPENAI_COMPATIBLE_API_KEY', secret);
+  });
+
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('supports history without model discovery and keeps credentials server-side', async () => {
+    const get = vi.spyOn(axios, 'get').mockRejectedValue(new Error('Model listing unavailable'));
+    const post = vi.spyOn(axios, 'post').mockResolvedValue(completion('30%'));
+    const settings = await request(app).get('/api/settings').expect(200);
+    expect(settings.body.data.features).toMatchObject({
+      aiProvider: 'openai-compatible', aiModel: 'test-chat', aiEnabled: true,
+      aiModelListed: false, ollamaEnabled: false,
+    });
+    expect(settings.text).not.toContain(secret);
+    expect(settings.text).not.toContain('/private/v1');
+
+    const history = [{ role: 'user', content: 'Spending?' }, { role: 'assistant', content: 'CHF 3,500' }];
+    const question = 'What percentage was left?';
+    const res = await request(app).post('/api/reports/2026/6/chat').send({ history, question }).expect(200);
+    expect(res.body.data.answer).toBe('30%');
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith('/chat/completions', expect.objectContaining({
+      messages: [
+        { role: 'system', content: expect.stringContaining('Savings rate') },
+        ...history,
+        { role: 'user', content: question },
+      ],
+      max_completion_tokens: 512,
+    }), expect.anything());
+  });
+
+  it('keeps leading numbers in commentary while stripping list markers', async () => {
+    const lines = [
+      '30% of your income went to housing.',
+      '2.5% of your income went to transport.',
+      '3 purchases account for most of your spending.',
+      'Your savings grew this month.',
+    ];
+    const content = [lines[0], lines[1], `1) ${lines[2]}`, `- ${lines[3]}`].join('\n');
+    vi.spyOn(axios, 'post').mockResolvedValue(completion(content));
+    const res = await request(app).get('/api/reports/2026/6').expect(200);
+    expect(res.body.data.commentary).toEqual(lines);
+  });
+
+  it('retries after a failed health assessment and caches the model result', async () => {
+    const insight = { severity: 'info', title: 'Cash balance', description: 'No debt recorded.' };
+    const post = vi.spyOn(axios, 'post')
+      .mockRejectedValueOnce(new Error(secret))
+      .mockResolvedValue(completion(JSON.stringify(insight)));
+    const health = () => request(app).get('/api/networth/health').expect(200);
+    const fallback = await health();
+    expect(fallback.body.data[0].title).toBe('Net worth overview');
+    expect(fallback.text).not.toContain(secret);
+    expect((await health()).body.data).toEqual([insight]);
+    expect((await health()).body.data).toEqual([insight]);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
 });

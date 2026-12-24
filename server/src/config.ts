@@ -39,6 +39,12 @@ const schema = z.object({
   OLLAMA_MODEL: z.string().default('gemma4:e4b'),
   OLLAMA_ALLOW_REMOTE: bool,
 
+  // Dedicated names prevent unrelated OpenAI credentials from enabling financial prompts.
+  OPENAI_COMPATIBLE_BASE_URL: optionalString,
+  OPENAI_COMPATIBLE_MODEL: optionalString,
+  OPENAI_COMPATIBLE_API_KEY: optionalString,
+  OPENAI_COMPATIBLE_ALLOW_REMOTE: bool,
+
   /** Turns on the portfolio committee. Rating a holding sends its details to Anthropic and is billed to this key. */
   ANTHROPIC_API_KEY: optionalString,
   COMMITTEE_MODEL: z.string().trim().min(1).default('claude-opus-5-6'),

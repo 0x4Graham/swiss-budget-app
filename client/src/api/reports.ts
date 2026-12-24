@@ -1,4 +1,4 @@
-import { api } from './client';
+import { AI_TIMEOUT_MS, api } from './client';
 
 export interface ReportSummary {
   income: number;
@@ -49,7 +49,7 @@ export interface MonthlyReport {
 }
 
 export async function fetchReport(year: number, month: number): Promise<MonthlyReport> {
-  const { data } = await api.get(`/reports/${year}/${month}`);
+  const { data } = await api.get(`/reports/${year}/${month}`, { timeout: AI_TIMEOUT_MS });
   return data.data;
 }
 
@@ -64,6 +64,6 @@ export async function chatWithReport(
   question: string,
   history: ChatMessage[],
 ): Promise<string> {
-  const { data } = await api.post(`/reports/${year}/${month}/chat`, { question, history }, { timeout: 90000 });
+  const { data } = await api.post(`/reports/${year}/${month}/chat`, { question, history }, { timeout: AI_TIMEOUT_MS });
   return data.data.answer;
 }

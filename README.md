@@ -88,6 +88,35 @@ billed to your key.
 
 `COMMITTEE_MODEL` picks the model. The default, Claude Opus 5.6, needs an Anthropic account with 30-day data retention.
 
+## Budget AI
+
+Report chat, monthly commentary and dashboard insights share one model. The same model can categorise
+transactions via `POST /api/ai/categorize` and `POST /api/ai/categorize-batch` when rules have no match.
+The app's auto-categorise button uses only rules and merchant history. Budget AI is off by default.
+The portfolio committee uses its own Anthropic configuration.
+
+For a local OpenAI-compatible server running on port 8080 with the model alias `qwen4`, set these
+values in `.env` and restart the app server.
+
+```dotenv
+OPENAI_COMPATIBLE_BASE_URL=http://127.0.0.1:8080/v1
+OPENAI_COMPATIBLE_MODEL=qwen4
+```
+
+Use the API root and exact model ID for your server. The app sends non-streaming requests to
+`/chat/completions` with `max_completion_tokens` and reads the first reply's text. Choose a model
+that can answer within short limits. A reasoning model can spend the entire 30-token categorisation
+budget before returning any text. Set `OPENAI_COMPATIBLE_API_KEY` on the app server if it requires a bearer token.
+
+Settings shows **Model listed** when `/models` includes the configured ID. This check does not send
+a prompt. If the server omits the model list, Settings shows **Configured** and chat can still work.
+In Docker, use `.env.docker` and a host reachable from the container. Loopback addresses inside the
+container refer to the container itself.
+
+To use Ollama, leave both OpenAI-compatible fields above blank and set `OLLAMA_URL` to
+`http://localhost:11434` for a local installation. Setting either compatible field selects
+that provider and requires both fields. The app never retries a failed request with another provider.
+
 ## Security and privacy
 
 - Without a password the app only answers on this machine. To use it from anywhere else, set `AUTH_USERNAME` and
@@ -97,9 +126,11 @@ billed to your key.
   back up `server/data/` accordingly.
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
   (receives your wallet addresses) and Saxo.
-- Leave `OLLAMA_URL` blank to disable Ollama. Setting it (e.g. `http://localhost:11434`) enables AI categorisation
-  and chat. Opening the dashboard or a report can then send balances, spending and merchant names to the model.
-  Local requests bypass proxies and refuse redirects. A remote server also requires `OLLAMA_ALLOW_REMOTE=true`.
+- With [budget AI](#budget-ai) enabled, categorisation and chat can send transaction details and questions
+  to the model. Dashboard insights use balances. **Each monthly report fetch**, including archiving,
+  sends spending and merchant names for commentary and may incur a charge with a paid provider.
+  Local requests bypass proxies. The app refuses redirects. A remote OpenAI-compatible provider requires
+  HTTPS and `OPENAI_COMPATIBLE_ALLOW_REMOTE=true`. Remote Ollama requires `OLLAMA_ALLOW_REMOTE=true`.
 - The committee sends the details listed [above](#portfolio-committee) and your policy to Anthropic, only when you press **Rate**. It
   does not send amounts, quantities or your other holdings.
 - Statements, databases and `.env` files are ignored by git. Check `git status` before you commit anyway.

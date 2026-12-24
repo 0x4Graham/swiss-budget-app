@@ -8,6 +8,10 @@ export interface AppSettings {
     zerionEnabled: boolean;
     finnhubEnabled: boolean;
     ollamaEnabled: boolean;
+    aiProvider: 'ollama' | 'openai-compatible';
+    aiEnabled: boolean;
+    aiModel: string | null;
+    aiModelListed: boolean;
   };
 }
 

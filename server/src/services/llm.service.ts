@@ -1,0 +1,107 @@
+import axios from 'axios';
+import { logger } from '../utils/logger.js';
+import { config } from '../config.js';
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', 'host.docker.internal']);
+// Node's global agents can use environment proxies independently of Axios.
+const DIRECT = { proxy: false, httpAgent: false, httpsAgent: false } as const;
+const TIMEOUT_MS = 90_000;
+const DISCOVERY_MS = 5_000;
+// Allow room for model catalogues while bounding buffered, decompressed responses.
+const MAX_RESPONSE_BYTES = 1024 * 1024;
+
+type ChatOptions = { temperature?: number; maxTokens?: number };
+type Message = { role: 'system' | 'user' | 'assistant'; content: string };
+
+function endpoint() {
+  const c = config();
+  // Never send the same financial prompt to a second provider on failure.
+  const compatible = Boolean(c.OPENAI_COMPATIBLE_BASE_URL || c.OPENAI_COMPATIBLE_MODEL);
+  const base = compatible ? c.OPENAI_COMPATIBLE_BASE_URL : c.OLLAMA_URL;
+  const model = compatible ? c.OPENAI_COMPATIBLE_MODEL : c.OLLAMA_MODEL;
+  const allowRemote = compatible ? c.OPENAI_COMPATIBLE_ALLOW_REMOTE : c.OLLAMA_ALLOW_REMOTE;
+  const provider = compatible ? 'openai-compatible' : 'ollama';
+  const url = base && URL.canParse(base) ? new URL(base) : null;
+
+  if (!model || !url || !['https:', 'http:'].includes(url.protocol) ||
+      url.username || url.password || url.search || url.hash) {
+    return { provider, model, request: null };
+  }
+  const local = LOCAL_HOSTS.has(url.hostname);
+  if (!local && (!allowRemote || (compatible && url.protocol !== 'https:'))) {
+    logger.warn({ host: url.hostname }, 'Remote model endpoint blocked');
+    return { provider, model, request: null };
+  }
+  const key = compatible && c.OPENAI_COMPATIBLE_API_KEY;
+  const request = {
+    baseURL: url.href,
+    maxRedirects: 0,
+    maxContentLength: MAX_RESPONSE_BYTES,
+    ...(local ? DIRECT : {}),
+    ...(key ? { headers: { Authorization: `Bearer ${key}` } } : {}),
+  };
+  return { provider, model, request };
+}
+
+export function isEnabled(): boolean {
+  return endpoint().request !== null;
+}
+
+export function generate(prompt: string, options?: ChatOptions): Promise<string | null> {
+  return chat([{ role: 'user', content: prompt }], options);
+}
+
+/** Return null so callers can fall back to rules without exposing HTTP errors. */
+export async function chat(messages: Message[], options?: ChatOptions): Promise<string | null> {
+  const { provider, model, request } = endpoint();
+  if (!request) return null;
+
+  const maxTokens = options?.maxTokens ?? 1024;
+  const common = { model, messages, stream: false };
+  const http = { ...request, timeout: TIMEOUT_MS, signal: AbortSignal.timeout(TIMEOUT_MS) };
+  try {
+    let content: unknown;
+    if (provider === 'openai-compatible') {
+      const { data } = await axios.post<{ choices?: { message?: { content?: unknown } }[] }>(
+        '/chat/completions',
+        { ...common, max_completion_tokens: maxTokens },
+        http,
+      );
+      content = data.choices?.[0]?.message?.content;
+    } else {
+      const { data } = await axios.post<{ message?: { content?: unknown } }>(
+        '/api/chat',
+        { ...common, think: false, options: { temperature: options?.temperature ?? 0.3, num_predict: maxTokens } },
+        http,
+      );
+      content = data.message?.content;
+    }
+    return typeof content === 'string' ? content.trim() || null : null;
+  } catch (err) {
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+    logger.warn({ provider, status }, 'Model chat request failed');
+    return null;
+  }
+}
+
+/** Some compatible servers support chat without publishing a model catalogue. */
+export async function isAvailable(): Promise<boolean> {
+  const { provider, model, request } = endpoint();
+  if (!request) return false;
+  const http = { ...request, timeout: DISCOVERY_MS, signal: AbortSignal.timeout(DISCOVERY_MS) };
+  try {
+    if (provider === 'openai-compatible') {
+      const { data } = await axios.get<{ data: { id: string }[] }>('/models', http);
+      return data.data.some((m) => m.id === model);
+    }
+    const { data } = await axios.get<{ models: { name: string }[] }>('/api/tags', http);
+    return data.models.some((m) => m.name === model || m.name === `${model}:latest`);
+  } catch {
+    return false;
+  }
+}
+
+export function modelSettings() {
+  const { provider, model, request } = endpoint();
+  return { aiProvider: provider, aiModel: model ?? null, aiEnabled: request !== null };
+}
