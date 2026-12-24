@@ -10,4 +10,8 @@ dotenv.config({ path: resolve(import.meta.dirname, '../../../.env'), quiet: true
 
 // Surface invalid configuration up front instead of deep inside a run.
 const { configProblems } = await import('../config.js');
+const { readKeyFile } = await import('../utils/key-store.js');
 for (const problem of configProblems()) console.warn(`Config: ${problem}`);
+// Not a configProblem: the app runs without these keys, and Settings explains what is wrong.
+const { problem: keyFileProblem } = readKeyFile();
+if (keyFileProblem) console.warn(`Config: ${keyFileProblem}`);

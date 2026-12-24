@@ -15,6 +15,25 @@ export interface AppSettings {
   };
 }
 
+export interface ApiKey {
+  name: string;
+  label: string;
+  note: string;
+  source: 'environment' | 'app' | null;
+}
+
+export interface ApiKeyStatus {
+  /** Why no key can be changed right now, or null. */
+  blocked: string | null;
+  keys: ApiKey[];
+}
+
+export interface SaxoStatus {
+  configured: boolean;
+  connected: boolean;
+  refreshTokenExpired: boolean;
+}
+
 export interface ExchangeRate {
   id: number;
   date: string;
@@ -25,6 +44,24 @@ export interface ExchangeRate {
 
 export async function fetchSettings(): Promise<AppSettings> {
   const res = await api.get<{ success: boolean; data: AppSettings }>('/settings');
+  return res.data.data;
+}
+
+export async function fetchApiKeys(): Promise<ApiKeyStatus> {
+  const res = await api.get<{ success: boolean; data: ApiKeyStatus }>('/settings/keys');
+  return res.data.data;
+}
+
+export async function saveApiKey(name: string, value: string): Promise<void> {
+  await api.put(`/settings/keys/${name}`, { value });
+}
+
+export async function removeApiKey(name: string): Promise<void> {
+  await api.delete(`/settings/keys/${name}`);
+}
+
+export async function fetchSaxoStatus(): Promise<SaxoStatus> {
+  const res = await api.get<{ success: boolean; data: SaxoStatus }>('/saxo/status');
   return res.data.data;
 }
 
