@@ -14,7 +14,7 @@ import {
 const router = Router();
 
 const addWalletSchema = z.object({
-  address: z.string().min(10),
+  address: z.string().trim().min(10),
   label: z.string().optional(),
 });
 
