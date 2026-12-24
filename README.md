@@ -54,6 +54,28 @@ docker compose up -d --build
 
 Open <http://localhost:3001>. The database is in `server/data/`, and migrations run at every start.
 
+## Database backups
+
+SQLite can keep committed transactions in a separate write-ahead log. Copying just the database
+file can miss them, even after shutdown. Use the online backup while the app is running.
+
+For a local installation, run this from the repository root.
+
+```sh
+pnpm --filter server script src/scripts/backup.ts
+```
+
+For Docker, run this from the repository root with the app container running.
+
+```sh
+docker compose exec app node dist/scripts/backup.js
+```
+
+The command prints the new snapshot path. Each run creates a private directory next to the
+configured database (`server/data/` by default, mounted at `/app/server/data/` in Docker).
+Store the snapshot on separate encrypted storage. It includes any linked Saxo tokens.
+Check the latest imported transactions and balances in an isolated restore before relying on it.
+
 ## Configuration
 
 `.env.example` lists the settings you are most likely to need. `server/src/config.ts` has all of them.
