@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import type { Committee as CommitteeData, CommitteeHolding } from '@/api/committee';
 import { useCommittee } from '@/hooks/useCommittee';
@@ -30,11 +31,12 @@ export default function Committee() {
             <Card>
               <CardContent className="p-5 text-sm text-stone-600">
                 {data.provider === 'chatgpt' ? (
-                  <>The committee is off because the app is not signed in to ChatGPT. The README has the sign-in command.</>
+                  <>The committee is off because the app is not signed in to ChatGPT. <Link to="/settings" className="underline">Settings</Link> has the sign-in command.</>
                 ) : (
                   <>
                     The committee is off. To turn it on, set <code>ANTHROPIC_API_KEY</code> in <code>.env</code> (or <code>.env.docker</code>) and
-                    restart the app. Ratings are billed to that key. To use a ChatGPT plan instead, see the README.
+                    restart the app. Ratings are billed to that key. To use a ChatGPT
+                    plan instead, choose it in <Link to="/settings" className="underline">Settings</Link>.
                   </>
                 )}
               </CardContent>

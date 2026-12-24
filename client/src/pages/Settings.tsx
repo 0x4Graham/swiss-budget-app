@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   XCircle,
 } from 'lucide-react';
+import { AiProvider } from '@/components/settings/AiProvider';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { useQuery } from '@tanstack/react-query';
 import { fetchSettings, fetchFxRates } from '@/api/settings';
@@ -138,9 +139,11 @@ function ApiKeysTab() {
         <p className="text-xs text-stone-500">
           Set <code>FINNHUB_API_KEY</code> or <code>ZERION_API_KEY</code> in <code>.env</code> (<code>.env.docker</code>{' '}
           for Docker). For AI, set <code>OLLAMA_URL</code> or both <code>OPENAI_COMPATIBLE_BASE_URL</code> and{' '}
-          <code>OPENAI_COMPATIBLE_MODEL</code>, or use a ChatGPT plan as the README describes. Restart the server after changing settings.
+          <code>OPENAI_COMPATIBLE_MODEL</code>, or <code>BUDGET_AI_PROVIDER=chatgpt</code>. Restart the server after changing settings.
         </p>
       </div>
+
+      <AiProvider />
 
       {/* Exchange rates */}
       <FxRatesSection />
