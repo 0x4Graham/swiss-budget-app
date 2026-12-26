@@ -10,7 +10,7 @@ const DISCOVERY_MS = 5_000;
 // Allow room for model catalogues while bounding buffered, decompressed responses.
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
-type ChatOptions = { temperature?: number; maxTokens?: number };
+type ChatOptions = { temperature?: number; maxTokens?: number; disableReasoning?: boolean };
 type Message = { role: 'system' | 'user' | 'assistant'; content: string };
 
 function endpoint() {
@@ -64,7 +64,10 @@ export async function chat(messages: Message[], options?: ChatOptions): Promise<
     if (provider === 'openai-compatible') {
       const { data } = await axios.post<{ choices?: { message?: { content?: unknown } }[] }>(
         '/chat/completions',
-        { ...common, max_completion_tokens: maxTokens },
+        {
+          ...common, max_completion_tokens: maxTokens,
+          ...(options?.disableReasoning && { reasoning_effort: 'none' }),
+        },
         http,
       );
       content = data.choices?.[0]?.message?.content;

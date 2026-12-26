@@ -199,6 +199,32 @@ describe('OpenAI-compatible models', () => {
 
   afterEach(() => { vi.restoreAllMocks(); });
 
+  it.each([undefined, 'false', 'true'])('applies the report opt-out (%s) independently of categories', async (setting) => {
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING', setting === 'true' ? 'false' : 'true');
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_REPORT_REASONING', setting);
+    const post = vi.spyOn(axios, 'post').mockResolvedValue(completion('A summary'));
+    await request(app).get('/api/reports/2026/6').expect(200);
+    await request(app).post('/api/reports/2026/6/chat').send({ question: 'How much did I save?' }).expect(200);
+
+    const effort = setting === 'true' ? { reasoning_effort: 'none' } : {};
+    const common = { model: 'test-chat', messages: expect.any(Array), stream: false };
+    expect(post.mock.calls.map(([, body]) => body)).toStrictEqual([
+      { ...common, max_completion_tokens: 800, ...effort },
+      { ...common, max_completion_tokens: 512, ...effort },
+    ]);
+  });
+
+  it('uses the existing fallbacks without resending a report on rejection', async () => {
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_REPORT_REASONING', 'true');
+    const post = vi.spyOn(axios, 'post').mockRejectedValue(new Error(secret));
+    const report = await request(app).get('/api/reports/2026/6').expect(200);
+    const chat = await request(app).post('/api/reports/2026/6/chat').send({ question: 'Savings?' }).expect(200);
+    expect(report.body.data.commentary.length).toBeGreaterThan(0);
+    expect(chat.body.data.answer).toContain('Try again.');
+    expect(report.text + chat.text).not.toContain(secret);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
   it('supports history without model discovery and keeps credentials server-side', async () => {
     const get = vi.spyOn(axios, 'get').mockRejectedValue(new Error('Model listing unavailable'));
     const post = vi.spyOn(axios, 'post').mockResolvedValue(completion('30%'));
@@ -239,6 +265,8 @@ describe('OpenAI-compatible models', () => {
   });
 
   it('retries after a failed health assessment and caches the model result', async () => {
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_REPORT_REASONING', 'true');
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING', 'true');
     const insight = { severity: 'info', title: 'Cash balance', description: 'No debt recorded.' };
     const post = vi.spyOn(axios, 'post')
       .mockRejectedValueOnce(new Error(secret))
@@ -250,5 +278,6 @@ describe('OpenAI-compatible models', () => {
     expect((await health()).body.data).toEqual([insight]);
     expect((await health()).body.data).toEqual([insight]);
     expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[0]?.[1]).not.toHaveProperty('reasoning_effort');
   });
 });
