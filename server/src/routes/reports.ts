@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { config } from '../config.js';
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { and, gte, lt, eq } from 'drizzle-orm';
@@ -182,6 +183,14 @@ function fmt(n: number): string {
   return new Intl.NumberFormat('de-CH', { style: 'currency', currency: 'CHF', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(n);
 }
 
+function reportOptions(maxTokens: number) {
+  return {
+    temperature: 0.5,
+    maxTokens,
+    disableReasoning: config().OPENAI_COMPATIBLE_DISABLE_REPORT_REASONING,
+  };
+}
+
 async function generateAICommentary(d: CommentaryInput): Promise<string[] | null> {
   if (!llm.isEnabled()) return null;
 
@@ -226,7 +235,7 @@ RULES:
 - No headers, no intro, no conclusion — just the insights`;
 
   logger.info('Requesting AI commentary');
-  const response = await llm.generate(prompt, { temperature: 0.5, maxTokens: 800 });
+  const response = await llm.generate(prompt, reportOptions(800));
   if (!response) {
     logger.warn('Model returned no response for commentary');
     return null;
@@ -421,7 +430,7 @@ Use the figures above for totals and percentages. When asked how much is left, u
       return;
     }
 
-    const answer = await llm.chat(messages, { temperature: 0.5, maxTokens: 512 });
+    const answer = await llm.chat(messages, reportOptions(512));
 
     res.json({
       success: true,
