@@ -5,11 +5,13 @@ import { logger } from './utils/logger.js';
 
 const { HOST, PORT } = serverConfig();
 const { default: app } = await import('./app.js');
+const { saxoClient } = await import('./external/saxo.client.js');
 
-app.listen(PORT, HOST, (err) => {
+const server = app.listen(PORT, HOST, (err) => {
   if (err) {
     logger.error({ err }, `Could not listen on ${HOST}:${PORT}`);
     process.exit(1);
   }
+  server.once('close', saxoClient.startAutoRefresh());
   logger.info(`Server running on http://${HOST}:${PORT}`);
 });

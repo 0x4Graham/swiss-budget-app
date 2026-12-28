@@ -35,7 +35,7 @@ async function main() {
   if (args.has('--status')) {
     console.log('\n── Saxo connection ──\n');
     console.log(`  configured (app key/secret): ${status.configured ? 'yes' : 'NO'}`);
-    console.log(`  connected (refresh token):   ${status.connected ? 'yes' : 'NO'}`);
+    console.log(`  connected (refresh token):   ${status.connected && !status.refreshTokenExpired ? 'yes' : 'NO'}`);
     console.log(`  environment:                 ${status.environment ?? '—'}`);
     console.log(`  access token expires:        ${status.accessTokenExpiresAt ?? '—'}`);
     console.log(
@@ -46,7 +46,7 @@ async function main() {
     if (!status.configured) {
       console.log('\n  Add the Saxo app key and secret under API Keys in Settings, then visit');
       console.log('  http://localhost:3001/api/saxo/connect once to authorise.\n');
-    } else if (!status.connected) {
+    } else if (!status.connected || status.refreshTokenExpired) {
       console.log('\n  Visit http://localhost:3001/api/saxo/connect once to authorise.\n');
     } else {
       console.log('');

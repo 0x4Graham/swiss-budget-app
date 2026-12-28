@@ -3,7 +3,8 @@ import request from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const saxo = vi.hoisted(() => ({ exchangeCode: vi.fn(), sync: vi.fn(), verify: vi.fn() }));
-const { SaxoTokenError } = vi.hoisted(() => ({
+const { SaxoTokenError, SaxoNotConnectedError } = vi.hoisted(() => ({
+  SaxoNotConnectedError: class extends Error {},
   SaxoTokenError: class extends Error {
     constructor(readonly status: number | null, message: string) {
       super(message);
@@ -12,18 +13,22 @@ const { SaxoTokenError } = vi.hoisted(() => ({
 }));
 vi.mock('../external/saxo.client.js', () => ({
   SaxoTokenError,
+  SaxoNotConnectedError,
   saxoClient: {
     isConfigured: () => true,
+    getStatus: () => ({ connected: true }),
     buildAuthorizationUrl: (state: string) => `https://test.invalid/consent?state=${state}`,
     exchangeCode: saxo.exchangeCode,
   },
 }));
 vi.mock('../services/saxo.service.js', () => ({
+  SaxoSimWriteError: class extends Error {},
   syncSaxoPortfolio: saxo.sync,
   verifySaxoConnection: saxo.verify,
 }));
 
 let app: express.Express;
+const manualSync = vi.fn();
 let warn: ReturnType<typeof vi.fn>;
 beforeEach(async () => {
   vi.resetModules();
@@ -32,7 +37,10 @@ beforeEach(async () => {
   const router = (await import('./saxo.js')).default;
   warn = vi.spyOn((await import('../utils/logger.js')).logger, 'warn').mockImplementation(() => undefined) as never;
   const { errorHandler } = await import('../middleware/error-handler.js');
-  app = express().use('/api/saxo', router).use(errorHandler);
+  app = express().post('/api/saxo/sync', (_req, _res, next) => {
+    manualSync();
+    next();
+  }).use('/api/saxo', router).use(errorHandler);
 });
 afterEach(() => {
   vi.resetAllMocks();
@@ -65,6 +73,7 @@ it('binds one-time consent to the initiating browser and escapes live symbols', 
   expect(result.headers['set-cookie'][0]).toContain('saxo-consent=;');
   expect(result.headers['cache-control']).toBe('no-store');
   expect(result.text).toContain('A&amp;&lt;B&gt;');
+  expect(result.text).toContain('renews your session automatically');
   await callback(state).set('Cookie', cookie).expect(400);
   expect(saxo.exchangeCode).toHaveBeenCalledTimes(1);
 });
@@ -132,4 +141,55 @@ it('names Saxo\'s status for a refused exchange and logs the cause', async () =>
   saxo.exchangeCode.mockRejectedValueOnce(new SaxoTokenError(null, marker));
   const silent = await callback(unanswered.state).set('Cookie', unanswered.cookie).expect(502);
   expect(silent.body.error.message).toBe('Could not connect to Saxo. Start again at /api/saxo/connect');
+});
+
+it('waits for the callback sync and shares it with a concurrent manual sync', async () => {
+  const { state, cookie } = await connect();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  saxo.sync.mockImplementationOnce(async () => {
+    await pending;
+    return { positions: 1, totalValueChf: 12, accountsUpdated: 1, unmappedPositions: [] };
+  });
+  const result = callback(state).set('Cookie', cookie).then((r) => r);
+  await vi.waitFor(() => expect(saxo.sync).toHaveBeenCalledOnce());
+  const status = async () => (await request(app).get('/api/saxo/status').expect(200)).body.data;
+  expect(await status()).toMatchObject({ connected: true, syncing: true });
+  const manual = request(app).post('/api/saxo/sync').then((r) => r);
+  await vi.waitFor(() => expect(manualSync).toHaveBeenCalledOnce());
+  finish();
+  expect((await result).text).toContain('Synced');
+  expect((await manual).body.data.positions).toBe(1);
+  expect(saxo.sync).toHaveBeenCalledOnce();
+  expect(await status()).toMatchObject({ syncing: false });
+});
+
+it('does not exchange credentials in the middle of a manual sync', async () => {
+  const { state, cookie } = await connect();
+  let finish!: () => void;
+  saxo.sync.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+  const manual = request(app).post('/api/saxo/sync').then((r) => r);
+  await vi.waitFor(() => expect(saxo.sync).toHaveBeenCalledOnce());
+  try {
+    await callback(state).set('Cookie', cookie).expect(409);
+    expect(saxo.exchangeCode).not.toHaveBeenCalled();
+  } finally {
+    finish();
+    await manual;
+  }
+});
+
+it('does not start a manual sync during a token exchange', async () => {
+  const { state, cookie } = await connect();
+  let finish!: () => void;
+  saxo.exchangeCode.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+  const result = callback(state).set('Cookie', cookie).then((r) => r);
+  await vi.waitFor(() => expect(saxo.exchangeCode).toHaveBeenCalledOnce());
+  try {
+    await request(app).post('/api/saxo/sync').expect(409);
+    expect(saxo.sync).not.toHaveBeenCalled();
+  } finally {
+    finish();
+    await result;
+  }
 });
