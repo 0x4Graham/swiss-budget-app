@@ -104,7 +104,7 @@ function provider() {
   const askChatGpt: typeof askForJson = (req) => askChatGptForJson({ ...req, model: chatGptModel });
   return name === 'chatgpt'
     ? { name, model: chatGptModel, isReady: chatGptReady, ask: askChatGpt, setup: 'Sign in to ChatGPT to use the committee. Settings has the command.' }
-    : { name, model: config().COMMITTEE_MODEL, isReady: async () => anthropicEnabled(), ask: askForJson, setup: 'Set ANTHROPIC_API_KEY to use the committee.' };
+    : { name, model: config().COMMITTEE_MODEL, isReady: async () => anthropicEnabled(), ask: askForJson, setup: 'Add an Anthropic key under API Keys in Settings to use the committee.' };
 }
 
 export async function getCommittee(now = Date.now()) {

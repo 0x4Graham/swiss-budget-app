@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import type { Committee as CommitteeData, CommitteeHolding } from '@/api/committee';
+import { useApiKeys } from '@/hooks/useApiKeys';
 import { useCommittee } from '@/hooks/useCommittee';
 import { ActionBadge } from '@/components/committee/ActionBadge';
 import { RateDialog } from '@/components/committee/RateDialog';
@@ -16,6 +17,7 @@ import { formatDate } from '@/utils/formatDate';
 
 export default function Committee() {
   const { data, isLoading, isError } = useCommittee();
+  const locked = useApiKeys().data?.protection === 'locked';
   const [rating, setRating] = useState<CommitteeHolding | null>(null);
 
   return (
@@ -27,16 +29,16 @@ export default function Committee() {
       {isError && <p role="alert" className="text-sm text-rose-700">Could not load the committee.</p>}
       {data && (
         <>
-          {!data.enabled && (
+          {!data.enabled && (!locked || data.provider === 'chatgpt') && (
             <Card>
               <CardContent className="p-5 text-sm text-stone-600">
                 {data.provider === 'chatgpt' ? (
                   <>The committee is off because the app is not signed in to ChatGPT. <Link to="/settings" className="underline">Settings</Link> has the sign-in command.</>
                 ) : (
                   <>
-                    The committee is off. To turn it on, set <code>ANTHROPIC_API_KEY</code> in <code>.env</code> (or <code>.env.docker</code>) and
-                    restart the app. Ratings are billed to that key. To use a ChatGPT
-                    plan instead, choose it in <Link to="/settings" className="underline">Settings</Link>.
+                    The committee is off. To turn it on, add an Anthropic key under API Keys in{' '}
+                    <Link to="/settings" className="underline">Settings</Link>. Ratings are billed to that key. To use a
+                    ChatGPT plan instead, choose it there.
                   </>
                 )}
               </CardContent>

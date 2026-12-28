@@ -1,7 +1,7 @@
 /**
  * Holdings import and valuation against a temp SQLite DB. All data is fictional.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const testDir = await vi.hoisted(async () => {
   const { createTempDbDir } = await import('../test-utils/db.js');
@@ -14,12 +14,15 @@ vi.mock('./fx.service.js', () => ({
     return rates[from];
   }),
 }));
-vi.mock('../external/yahoo.client.js', () => ({ yahooClient: {} }));
-vi.mock('../external/finnhub.client.js', () => ({ finnhubClient: {} }));
+vi.mock('../external/yahoo.client.js', () => ({ yahooClient: { findTicker: vi.fn(), getQuote: vi.fn() } }));
+vi.mock('../external/finnhub.client.js', () => ({ finnhubClient: { resolveISIN: vi.fn(), getQuote: vi.fn() } }));
 
 import { db, sqlite } from '../db/connection.js';
 import * as schema from '../db/schema.js';
-import { getHoldings, importHoldings } from './investment.service.js';
+import { finnhubClient } from '../external/finnhub.client.js';
+import { yahooClient } from '../external/yahoo.client.js';
+import { getRate } from './fx.service.js';
+import { getHoldings, importHoldings, refreshPrices, setISINMapping, unmatchedTickers } from './investment.service.js';
 import { clearAllTables, closeAndRemove, migrateTestDb } from '../test-utils/db.js';
 
 beforeAll(() => migrateTestDb(db));
@@ -123,5 +126,172 @@ describe('getHoldings', () => {
     expect(pnl['A']).toBeCloseTo(400, 6); // 10 × (150 − 100) USD × 0.8
     expect(pnl['B']).toBeCloseTo(100, 6); // 10 × (100 USD × 0.8 − 70 CHF)
     expect(pnl['C']).toBeNull(); // no rate
+  });
+
+  it.each([['BOND', 240], ['BILL', 240], ['STK', 24_000]])('gives the profit of 10,000 %s at 95, now 98', async (assetClass, profit) => {
+    await db.insert(schema.isinTickerMap).values({ isin: 'US0000000004', ticker: 'DDD' });
+    await db.insert(schema.priceCache).values({ ticker: 'DDD', currentPrice: 98, currency: 'USD', fetchedAt: '2026-06-01T00:00:00Z' });
+    await importHoldings([holding({
+      securityName: 'IBKR Example (EX)', isin: 'US0000000004', assetClass: assetClass as Holding['assetClass'], currency: 'USD', quantity: 10_000, averagePrice: 95,
+    })], '2026-05-31', undefined, 'IBKR');
+    // Bonds are quoted in percent of the nominal amount.
+    expect((await getHoldings())[0]!.unrealizedPnl).toBeCloseTo(profit, 6);
+  });
+});
+
+describe('refreshPrices', () => {
+  const ISIN = 'US0000000001';
+  const findTicker = vi.mocked(yahooClient.findTicker);
+  const getQuote = vi.mocked(yahooClient.getQuote);
+  const quote = (currentPrice: number, currency: string | null = 'USD') =>
+    ({ currentPrice, currency, previousClose: 1, dayHigh: 1, dayLow: 1, dayOpen: 1, changePercent: 1 });
+  const hold = (o: Partial<Holding> = {}) =>
+    importHoldings([holding({ isin: ISIN, currency: 'USD', marketPrice: 100, averagePrice: 80, ...o })], '2026-05-31');
+  const first = async () => (await getHoldings())[0];
+
+  beforeEach(() => {
+    unmatchedTickers.clear();
+    vi.resetAllMocks();
+    vi.mocked(getRate).mockImplementation(async (_d, from, to) => {
+      if (from === to) return 1;
+      if (from === 'USD' && to === 'CHF') return 0.8;
+      throw new Error('no rate');
+    });
+    findTicker.mockResolvedValue('AAA');
+    getQuote.mockResolvedValue(quote(110));
+  });
+
+  it('finds the ticker of an unmapped holding and shows its live price', async () => {
+    await hold();
+    expect(await refreshPrices()).toEqual({ refreshed: 1, errors: [] });
+    expect(await first()).toMatchObject({ ticker: 'AAA', livePrice: 110, livePriceCurrency: 'USD' });
+    await refreshPrices();
+    expect(findTicker).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[80, 'AAA'], [79.9, null], [120, 'AAA'], [120.1, null]])(
+    'compares a quote of %d with a broker price of 100', async (price, ticker) => {
+      await hold();
+      getQuote.mockResolvedValue(quote(price));
+      await refreshPrices();
+      expect((await first())!.ticker).toBe(ticker);
+    });
+
+  it('compares prices in the same currency', async () => {
+    await hold({ currency: 'CHF', marketPrice: 80 });
+    getQuote.mockResolvedValue(quote(100));
+    await refreshPrices();
+    expect(await first()).toMatchObject({ ticker: 'AAA', livePriceCurrency: 'USD' });
+  });
+
+  it.each([
+    ['the quote has no currency', () => getQuote.mockResolvedValue(quote(100, null))],
+    ['there is no exchange rate', () => getQuote.mockResolvedValue(quote(100, 'XXX'))],
+    ['there is no quote', () => getQuote.mockResolvedValue(null)],
+    ['no ticker is known', () => findTicker.mockResolvedValue(null)],
+  ])('leaves the holding unmapped when %s', async (_case, arrange) => {
+    await hold();
+    arrange();
+    expect(await refreshPrices()).toEqual({ refreshed: 0, errors: [] });
+    expect((await first())!.ticker).toBeNull();
+  });
+
+  it('does not look up a holding without a broker price to compare with', async () => {
+    await hold({ marketPrice: null } as Partial<Holding>);
+    await refreshPrices();
+    expect(findTicker).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [ISIN, 'IBKR EXAMPLE CO (EXMP)', 'EXMP'],
+    [ISIN, 'IBKR EXAMPLE CO-CL B (EXM B)', 'EXM-B'],
+    [ISIN, 'IBKR EXAMPLE CO (EXMPm)', null],
+    [ISIN, 'Example Fund (USD)', null],
+    ['IT0000000001', 'IBKR EXAMPLE SPA (EXMP)', null],
+  ])('when Yahoo does not know %s, reads the ticker of %s as %s', async (isin, securityName, ticker) => {
+    await importHoldings([holding({ isin, securityName, currency: 'USD', marketPrice: 100 })], '2026-05-31', undefined,
+      securityName.startsWith('IBKR') ? 'IBKR' : 'Yuh');
+    findTicker.mockResolvedValue(null);
+    await refreshPrices();
+    expect((await first())!.ticker).toBe(ticker);
+  });
+
+  it('falls back to Finnhub when Yahoo does not know the ISIN', async () => {
+    await hold();
+    findTicker.mockResolvedValue(null);
+    vi.mocked(finnhubClient.resolveISIN).mockResolvedValue({ isin: ISIN, ticker: 'BBB', exchange: '', securityName: 'B' });
+    await refreshPrices();
+    expect((await first())!.ticker).toBe('BBB');
+  });
+
+  it('keeps a ticker set by hand, also one set during the lookup', async () => {
+    await hold();
+    findTicker.mockImplementation(async () => {
+      await setISINMapping(ISIN, 'MINE');
+      return 'AAA';
+    });
+    await refreshPrices();
+    await refreshPrices();
+    expect((await first())!.ticker).toBe('MINE');
+    expect(findTicker).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops looking up after a failed request and still refreshes known tickers', async () => {
+    await importHoldings([ISIN, 'US0000000002', 'US0000000003'].map((isin) =>
+      holding({ securityName: isin, isin, currency: 'USD', marketPrice: 100 })), '2026-05-31');
+    await setISINMapping(ISIN, 'MINE');
+    findTicker.mockRejectedValue(new Error('unavailable'));
+    expect(await refreshPrices()).toEqual({ refreshed: 1, errors: [] });
+    expect(findTicker).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a holding without a match', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T10:00:00Z') }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it.each([
+      ['no ticker is known', () => findTicker.mockResolvedValue(null)],
+      ['the price does not match', () => getQuote.mockResolvedValue(quote(500))],
+    ])('is looked up again only after a day when %s', async (_case, arrange) => {
+      await hold();
+      arrange();
+      await refreshPrices();
+      vi.setSystemTime(new Date('2026-06-02T09:59:00Z'));
+      await refreshPrices();
+      expect(findTicker).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(new Date('2026-06-02T10:01:00Z'));
+      await refreshPrices();
+      expect(findTicker).toHaveBeenCalledTimes(2);
+    });
+
+    it('is looked up again when the broker price changes', async () => {
+      await hold();
+      getQuote.mockResolvedValue(quote(500));
+      await refreshPrices();
+      await hold({ marketPrice: 490 });
+      await refreshPrices();
+      expect((await first())!.ticker).toBe('AAA');
+    });
+
+    it('is looked up again at the next refresh when Yahoo had no quote', async () => {
+      await hold();
+      getQuote.mockResolvedValueOnce(null);
+      await refreshPrices();
+      await refreshPrices();
+      expect((await first())!.ticker).toBe('AAA');
+    });
+
+    it('waits for the next refresh when lookups take long', async () => {
+      await importHoldings([ISIN, 'US0000000002', 'US0000000003'].map((isin) =>
+        holding({ securityName: isin, isin, currency: 'USD', marketPrice: 100 })), '2026-05-31');
+      findTicker.mockImplementation(async () => {
+        vi.setSystemTime(Date.now() + 6_000);
+        return null;
+      });
+      await refreshPrices();
+      expect(findTicker).toHaveBeenCalledTimes(2);
+      await refreshPrices();
+      expect(findTicker.mock.calls.map(([isin]) => isin)).toEqual([ISIN, 'US0000000002', 'US0000000003']);
+    });
   });
 });

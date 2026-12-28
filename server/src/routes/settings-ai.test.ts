@@ -27,7 +27,7 @@ beforeAll(() => migrateTestDb(db));
 beforeEach(() => {
   rmSync(file, { force: true });
   vi.unstubAllEnvs();
-  for (const key of ['HOST', 'AUTH_USERNAME', 'AUTH_PASSWORD', 'BUDGET_AI_PROVIDER', 'COMMITTEE_PROVIDER', 'CHATGPT_MODEL']) vi.stubEnv(key, undefined);
+  for (const key of ['HOST', 'AUTH_USERNAME', 'AUTH_PASSWORD', 'AUTH_DISABLED', 'BUDGET_AI_PROVIDER', 'COMMITTEE_PROVIDER', 'CHATGPT_MODEL']) vi.stubEnv(key, undefined);
   vi.stubEnv('DATABASE_PATH', join(dir, 'budget.db'));
   vi.clearAllMocks();
 });
@@ -53,6 +53,18 @@ describe('/api/settings/ai', () => {
   it.each([{ chatGptModel: 'gpt-unknown' }, { chatGptModel: '--config' }, { committeeProvider: 'other' }, { BUDGET_AI_PROVIDER: 'chatgpt' }])('refuses %j', async (body) => {
     await put(body).expect(400);
     expect(existsSync(file)).toBe(false);
+  });
+
+  it('refuses changes on an open listener without a password, and allows them with one', async () => {
+    vi.stubEnv('HOST', '0.0.0.0');
+    vi.stubEnv('AUTH_DISABLED', 'true');
+    for (const body of [{ committeeProvider: 'chatgpt' }, { chatGptModel: 'gpt-b' }]) {
+      expect((await put(body).expect(403)).body.error.code).toBe('OPEN_TO_NETWORK');
+    }
+    expect(existsSync(file)).toBe(false);
+    vi.stubEnv('AUTH_USERNAME', 'user');
+    vi.stubEnv('AUTH_PASSWORD', 'password');
+    await put({ committeeProvider: 'chatgpt' }).auth('user', 'password').expect(200);
   });
 
   it('lets the environment win and refuses to change it', async () => {

@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
-import { config } from '../config.js';
+import { config, openToNetwork } from '../config.js';
 import { AppError } from '../middleware/error-handler.js';
 
 const FILE = 'ai-settings.json';
@@ -44,6 +44,11 @@ export function aiSettings() {
 }
 
 export function saveChoices(choices: Choices): void {
+  // The same rule as for API keys: others on the network must not choose where holdings are sent.
+  if (openToNetwork(config())) {
+    throw new AppError('OPEN_TO_NETWORK', 'The AI settings cannot be changed here while the server accepts other machines without a password. '
+      + 'Set AUTH_USERNAME and AUTH_PASSWORD, or HOST=127.0.0.1, and restart.', 403);
+  }
   const { fixed } = aiSettings();
   if ((choices.committeeProvider && fixed.committeeProvider) || (choices.chatGptModel && fixed.chatGptModel)) {
     throw new AppError('SET_BY_ENVIRONMENT', 'This is set by the environment (.env or .env.docker). Change it there.', 409);

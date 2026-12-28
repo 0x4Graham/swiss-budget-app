@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiErrorMessage } from '@/api/client';
 import { fetchAiChoices, saveAiChoices } from '@/api/settings';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -55,7 +56,7 @@ export function AiProvider() {
               <code className="mt-1 block rounded bg-stone-100 p-2 wrap-anywhere text-stone-800">{data.loginCommand}</code>
             </div>
           )}
-          {save.isError && <p role="alert" className="text-xs text-rose-700">Could not save. Reload the page and try again.</p>}
+          {save.isError && <p role="alert" className="text-xs text-rose-700">{apiErrorMessage(save.error)}</p>}
         </div>
       )}
     </div>
