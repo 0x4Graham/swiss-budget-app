@@ -4,6 +4,7 @@ import { eq, gt } from 'drizzle-orm';
 import { AppError } from '../middleware/error-handler.js';
 import { logger } from '../utils/logger.js';
 import { getPortfolio as fetchZerionPortfolio, getPositions as fetchZerionPositions } from '../external/zerion.client.js';
+import { fetchBitcoinPositions, isBitcoinKey, isSameKey, parseBitcoinKey } from './bitcoin.service.js';
 import { isKrakenConfigured } from '../external/kraken.client.js';
 import { getKraken, sumBalances, syncKraken } from './kraken.service.js';
 
@@ -17,6 +18,11 @@ export async function getWallets() {
 }
 
 export async function addWallet(data: AddWalletData) {
+  const key = parseBitcoinKey(data.address);
+  if (key && (await getWallets()).some((w) => isSameKey(key, w.address))) {
+    throw new AppError('ALREADY_TRACKED', 'This Bitcoin key is already tracked, possibly in its xpub, ypub or zpub form.', 409);
+  }
+
   const [row] = await db
     .insert(schema.cryptoWallets)
     .values({
@@ -54,9 +60,10 @@ function requireZerionKey(): void {
   }
 }
 
-function zerionError(err: unknown, walletId: number): AppError {
-  logger.error({ err, walletId }, 'Zerion request failed — keeping last synced snapshot');
-  return new AppError('UPSTREAM_ERROR', 'Zerion is unavailable or rate-limited; last synced values kept', 502);
+function upstreamError(provider: string, err: unknown, walletId: number): AppError {
+  if (err instanceof AppError) return err;
+  logger.error({ err, walletId }, `${provider} request failed — keeping last synced snapshot`);
+  return new AppError('UPSTREAM_ERROR', `${provider} is unavailable or rate-limited; last synced values kept`, 502);
 }
 
 export async function syncWallet(id: number) {
@@ -70,23 +77,24 @@ export async function syncWallet(id: number) {
     throw new AppError('NOT_FOUND', `Crypto wallet ${id} not found`, 404);
   }
 
-  requireZerionKey();
+  const bitcoinKey = parseBitcoinKey(wallet.address);
+  if (!bitcoinKey) requireZerionKey();
 
   // Positions are the source of truth: the wallet total is their net sum
   // (loans negative), so the headline and the line items always agree.
   // A failed fetch throws before anything is written.
   let positions;
   try {
-    positions = await fetchZerionPositions(wallet.address);
+    positions = bitcoinKey ? await fetchBitcoinPositions(bitcoinKey) : await fetchZerionPositions(wallet.address);
   } catch (err) {
-    throw zerionError(err, id);
+    throw upstreamError(bitcoinKey ? 'blockchain.info' : 'Zerion', err, id);
   }
   const kept = positions.filter((p) => Math.abs(p.valueChf ?? 0) >= 0.01);
   const totalValueChf = kept.reduce((sum, p) => sum + (p.valueChf ?? 0), 0);
   const now = new Date().toISOString();
 
   // Portfolio only adds the 1-day change shown on the Crypto page; optional.
-  const portfolio = await fetchZerionPortfolio(wallet.address).catch((err) => {
+  const portfolio = bitcoinKey ? null : await fetchZerionPortfolio(wallet.address).catch((err) => {
     logger.warn({ err, walletId: id }, 'Zerion portfolio summary unavailable');
     return null;
   });
@@ -125,7 +133,7 @@ export async function syncWallet(id: number) {
   };
 }
 
-/** Sync every wallet one after another (the Zerion client enforces the rate limit), then Kraken if it is set up. */
+/** Sync every wallet one after another (the Zerion client enforces its rate limit), then Kraken if it is set up. */
 export async function syncAllWallets() {
   const wallets = await getWallets();
   const results: Array<{ id: number | null; label: string | null; ok: boolean; totalValueChf?: number; error?: string }> = [];
@@ -160,11 +168,17 @@ export async function getWalletPositions(id: number) {
     throw new AppError('NOT_FOUND', `Crypto wallet ${id} not found`, 404);
   }
 
+  if (isBitcoinKey(wallet.address)) {
+    // The last sync has the whole answer; asking again would repeat the address scan.
+    const rows = await db.select().from(schema.cryptoPositions).where(eq(schema.cryptoPositions.walletId, id)).all();
+    return rows.map((row) => ({ ...row, iconUrl: null }));
+  }
+
   requireZerionKey();
   try {
     return await fetchZerionPositions(wallet.address);
   } catch (err) {
-    throw zerionError(err, id);
+    throw upstreamError('Zerion', err, id);
   }
 }
 

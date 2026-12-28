@@ -29,6 +29,7 @@ import * as schema from '../db/schema.js';
 import { eq } from 'drizzle-orm';
 import { logger } from '../utils/logger.js';
 import { config } from '../config.js';
+import { redactText } from '../utils/safe-error.js';
 
 const ENVIRONMENTS = {
   live: {
@@ -85,6 +86,29 @@ export class SaxoNotConnectedError extends Error {
     super(message);
     this.name = 'SaxoNotConnectedError';
   }
+}
+
+/** Saxo answers token failures with a whole HTML page; its title is the useful part. */
+const TOKEN_ERROR_BODY_SCAN = 4096;
+const TOKEN_ERROR_DETAIL_MAX = 200;
+
+/** A failed POST to Saxo's token endpoint. */
+export class SaxoTokenError extends Error {
+  /** Saxo's HTTP status, or null when no response arrived. */
+  readonly status: number | null;
+
+  constructor(status: number | null, detail: string) {
+    super(`Saxo token request failed: ${status ?? 'no response'} ${detail}`);
+    this.name = 'SaxoTokenError';
+    this.status = status;
+  }
+}
+
+function tokenErrorDetail(data: unknown): string {
+  // Redact before cutting: a secret cut in half no longer matches and would leak its first part.
+  const body = redactText(typeof data === 'string' ? data : JSON.stringify(data ?? {})).slice(0, TOKEN_ERROR_BODY_SCAN);
+  const text = (typeof data === 'string' && /<title>([^<]*)<\/title>/i.exec(body)?.[1]) || body;
+  return text.replace(/\s+/g, ' ').trim().slice(0, TOKEN_ERROR_DETAIL_MAX);
 }
 
 class SaxoClient {
@@ -156,11 +180,10 @@ class SaxoClient {
       });
       return data;
     } catch (err) {
-      const detail =
-        err instanceof AxiosError
-          ? `${err.response?.status} ${JSON.stringify(err.response?.data ?? {})}`
-          : String(err);
-      throw new Error(`Saxo token request failed: ${detail}`, { cause: err });
+      // Not chained as the cause: the request inside carries the app secret.
+      if (!(err instanceof AxiosError)) throw new SaxoTokenError(null, redactText(String(err)));
+      const { response } = err;
+      throw new SaxoTokenError(response?.status ?? null, response ? tokenErrorDetail(response.data) : redactText(err.message));
     }
   }
 

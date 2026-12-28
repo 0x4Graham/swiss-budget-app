@@ -21,6 +21,8 @@ check them against your statements. Nothing here is financial or tax advice.
 | Source | File |
 |---|---|
 | ZKB (own and joint account) | CSV |
+| UBS (account, not credit card) | CSV |
+| PostFinance (account, not credit card) | CSV, 2024 format or later |
 | Yuh (own and joint account) | CSV; portfolio PDF |
 | Revolut | CSV, including the consolidated statement |
 | Swisscard | CSV |
@@ -28,11 +30,16 @@ check them against your statements. Nothing here is financial or tax advice.
 | ether.fi | CSV or XLSX |
 | VIAC | portfolio PDF |
 | Saxo | portfolio PDF, or the read-only OpenAPI |
+| Interactive Brokers | read-only [Flex Web Service](#interactive-brokers) |
 | Kraken | balances through the read-only API |
 
 Before a portfolio PDF is imported, the app compares the rows it read with the total on the statement. If they
 differ, it shows the gap and imports nothing unless you accept it. The current Saxo report has no total that covers
 only the positions, so compare that one yourself.
+
+The UBS and PostFinance imports were built from published format descriptions and have not been tried with a real
+export yet, so check the first import against your statement. The app keeps one account per bank, so import only one
+account from each.
 
 Banks change their export formats without notice. If a file no longer imports, please open an issue with a
 **made-up** sample, never a real statement.
@@ -94,13 +101,43 @@ Check the latest imported transactions and balances in an isolated restore befor
 - **Property and Pillar 3a** (optional): copy `server/config/property.example.json` to `property.local.json`, fill it
   in, then run `pnpm --filter server script src/db/seed-mortgage.ts` and `src/db/seed-pillar3a.ts`. You can also enter
   the figures in the app.
+- To track **Bitcoin**, add the extended public key (`xpub`, `ypub` or `zpub`) of each account on the Crypto page and press
+  **Sync**. No API key is needed. Hardware wallets keep one account per address type, each with its own key. Multisig
+  and testnet keys are not supported.
 - For the optional **Saxo** integration, register a read-only app in the Saxo developer portal and set the
   `SAXO_*` values. Open `/api/saxo/connect` on the hostname in `SAXO_REDIRECT_URI` and finish consent in
   the same browser within ten minutes. Starting again replaces the pending consent in that browser.
 - For optional **Kraken** balances, create an API key with only the `Funds permissions - Query` permission. Leave trading,
-  withdrawal and every other permission off. Set `KRAKEN_API_KEY` and `KRAKEN_API_SECRET`, restart the server, then press
+  withdrawal and every other permission off, and do not share the key with another tool: Kraken can then reject requests as
+  out of sequence. Set `KRAKEN_API_KEY` and `KRAKEN_API_SECRET`, restart the server, then press
   **Sync** on the Crypto page. Coins count as crypto and fiat as cash. If you entered your Kraken balance as a manual account
   before, set its `currentBalance` to 0 with `PATCH /api/accounts/:id` so it is not counted twice.
+
+## Interactive Brokers
+
+The app reads positions and cash from a Flex report, which cannot place orders. In Client Portal:
+
+1. Under **Performance & Reports > Flex Queries**, create an **Activity Flex Query** with these sections.
+
+   | Section | Options | Fields |
+   |---|---|---|
+   | Open Positions | Summary | Currency, Asset Class, Symbol, Description, ISIN, Report Date, Quantity, Mark Price, Position Value, Cost Basis Price, Level of Detail |
+   | Cash Report | Currency Breakout | Currency, Ending Cash |
+
+2. Set the format to **XML**, models to **Optional**, the period to **Last Business Day** and the date format to
+   **yyyyMMdd**. Leave a breakout by day off.
+3. Enable the **Flex Web Service** and generate a token. It expires after six hours unless you choose a longer validity.
+4. Set `IBKR_FLEX_TOKEN` and `IBKR_FLEX_QUERY_ID` in `.env`, restart the server and press **Sync IBKR** on the Investments page.
+
+To sync on a schedule, send `POST /api/ibkr/sync`. Snapshots carry the date of the report. A report that fails or lacks
+a section or field changes nothing, and the message says what to fix. Without an exchange rate, positions count as 0
+and cash at face value. Portfolio marks both, as well as futures and CFDs, which count as 0 because their reported value
+is the size of the contract.
+
+**Refresh Prices** looks up the ticker of each holding by ISIN on Yahoo, then by the IBKR symbol for US securities, then on
+Finnhub, and stores it if its price is within 20% of the broker's. It also runs after an IBKR sync and when you open the
+page with old prices. Holdings without a match keep the **Map** badge, where you can enter a ticker yourself. They are
+looked up again after a day, or when the broker's price changes.
 
 ## Portfolio committee
 
@@ -161,7 +198,8 @@ that provider and requires both fields. The app never retries a failed request w
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
   back up `server/data/` accordingly.
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
-  (receives your wallet addresses), Kraken and Saxo.
+  (receives your wallet addresses), Kraken, Saxo and Interactive Brokers. Bitcoin balances and prices come from blockchain.info, which receives the
+  addresses derived from your key and can link them to each other, but never receives the key.
 - With [budget AI](#budget-ai) enabled, categorisation and chat can send transaction details and questions
   to the model. Dashboard insights use balances. **Each monthly report fetch**, including archiving,
   sends spending and merchant names for commentary and may incur a charge with a paid provider.
@@ -175,8 +213,10 @@ that provider and requires both fields. The app never retries a failed request w
 
 - Unrealised profit uses today's exchange rate for the purchase price too, so it leaves out currency gains and losses.
 - A broker PDF that lists nothing at all, not even cash, does not clear the old positions. One that lists only cash does.
+- A Bitcoin sync stops after at least 20 unused addresses in a row, like most wallets. It checks at most 1,000 receiving
+  and 1,000 change addresses per address type and fails if that is not enough.
 - Kraken balances without a CHF, USD or EUR price on Kraken, and tokenized assets (`.T`), show as unpriced and are
-  left out of the totals.
+  left out of the totals. Kraken Futures balances and the profit or loss of open margin positions are not included.
 - Only Swisscard bills are recognised as credit card payments. Bills of other cards count as spending.
 
 ## Development
@@ -194,7 +234,7 @@ server/src/
   config.ts        every environment variable, typed
   parsers/         one statement importer per bank or broker
   services/        the calculations
-  external/        clients for Saxo, Zerion, Kraken, Yahoo, Finnhub, Anthropic and exchange rates
+  external/        clients for Saxo, Interactive Brokers, Zerion, Kraken, blockchain.info, Yahoo, Finnhub, Anthropic and exchange rates
   db/              Drizzle schema (migrations are in server/drizzle/)
 server/committee/  the committee's roles and their weights
 ```

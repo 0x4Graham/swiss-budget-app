@@ -106,6 +106,7 @@ export default function Import() {
               <li><strong className="font-medium text-stone-800">Revolut:</strong> Open Statements, choose the date range, then export as CSV.</li>
               <li><strong className="font-medium text-stone-800">Swisscard:</strong> Download the statement CSV from the online portal.</li>
               <li><strong className="font-medium text-stone-800">ZKB:</strong> Download the account statement CSV from your ZKB e-banking portal.</li>
+              <li><strong className="font-medium text-stone-800">UBS and PostFinance:</strong> Download the account transactions as CSV from e-banking or e-finance. Credit card statements use another format and are not supported.</li>
               <li>Duplicate transactions are detected automatically and skipped.</li>
             </ul>
           </AlertDescription>
