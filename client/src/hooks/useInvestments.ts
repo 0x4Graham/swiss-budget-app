@@ -8,6 +8,8 @@ import {
   importViacPdf,
   previewInvestmentPdf,
   importInvestmentPdf,
+  getIbkrStatus,
+  syncIbkr,
 } from '@/api/investments';
 import type { HoldingWithPrice, ISINMapping, InvestmentPdfProvider } from '@/api/investments';
 
@@ -95,7 +97,8 @@ export function useRefreshPrices() {
   return useMutation({
     mutationFn: refreshPrices,
     onSuccess: () => {
-      // Invalidate holdings so the table refreshes with new prices
+      // A refresh also maps missing tickers
+      qc.invalidateQueries({ queryKey: investmentKeys.isinMappings() });
       qc.invalidateQueries({ queryKey: investmentKeys.holdings() });
     },
   });
@@ -176,6 +179,19 @@ export function useImportInvestmentPdf() {
       qc.invalidateQueries({ queryKey: investmentKeys.holdings() });
       qc.invalidateQueries({ queryKey: investmentKeys.isinMappings() });
     },
+  });
+}
+
+export function useIbkrStatus() {
+  return useQuery({ queryKey: ['ibkr', 'status'], queryFn: getIbkrStatus, staleTime: Infinity });
+}
+
+export function useSyncIbkr() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: syncIbkr,
+    // Positions and cash feed the dashboard, net worth, Portfolio and data freshness too.
+    onSuccess: () => qc.invalidateQueries(),
   });
 }
 

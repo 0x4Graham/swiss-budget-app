@@ -13,13 +13,17 @@ import {
   useDeleteWallet,
   useSyncWallet,
   useWalletPositions,
+  useKraken,
+  useSyncKraken,
+  useDeleteKraken,
 } from '@/hooks/useCrypto';
+import { useApiKeys } from '@/hooks/useApiKeys';
 import { formatCurrency } from '@/utils/formatCurrency';
 import { formatDate } from '@/utils/formatDate';
 import { cn } from '@/utils/cn';
 import { apiErrorMessage } from '@/api/client';
 import { fetchSettings } from '@/api/settings';
-import type { CryptoWallet, ZerionPortfolioData, TokenPosition } from '@/api/crypto';
+import { isBitcoinKey, type CryptoWallet, type KrakenData, type ZerionPortfolioData, type TokenPosition } from '@/api/crypto';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -31,7 +35,7 @@ import { Separator } from '@/components/ui/separator';
 
 // ---- Schema ----
 const addWalletSchema = z.object({
-  address: z.string().min(10, 'Enter a valid wallet address'),
+  address: z.string().trim().min(10, 'Enter a valid wallet address or Bitcoin key'),
   label: z.string().optional(),
 });
 
@@ -43,34 +47,47 @@ function AddWalletForm({ open, onClose }: { open: boolean; onClose: () => void }
   const {
     register,
     handleSubmit,
+    reset,
     formState: { errors },
   } = useForm<AddWalletFormValues>({
     resolver: zodResolver(addWalletSchema),
   });
 
-  async function onSubmit(data: AddWalletFormValues) {
-    await addMutation.mutateAsync(data);
+  function close() {
+    reset();
+    addMutation.reset();
     onClose();
   }
 
+  function onSubmit(data: AddWalletFormValues) {
+    addMutation.mutate(data, { onSuccess: close });
+  }
+
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+    <Dialog open={open} onOpenChange={(v) => !v && close()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Add Wallet</DialogTitle>
           <DialogDescription>
-            Zerion tracks all chains automatically — just enter your address.
+            Enter an EVM or Solana address, tracked on all chains via Zerion, or the extended public key of a
+            Bitcoin account.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
-            <Label>Wallet Address</Label>
+            <Label htmlFor="wallet-address">Address or Bitcoin key</Label>
             <Input
               {...register('address')}
+              id="wallet-address"
               className="font-mono"
-              placeholder="0x... or sol..."
+              placeholder="0x..., Solana address, xpub..., ypub... or zpub..."
+              autoComplete="off"
+              spellCheck={false}
             />
+            <p className="text-xs text-stone-500">
+              For Bitcoin, add one key per account. Never enter a private key or recovery phrase.
+            </p>
             {errors.address && (
               <p className="text-xs text-rose-500">{errors.address.message}</p>
             )}
@@ -84,11 +101,15 @@ function AddWalletForm({ open, onClose }: { open: boolean; onClose: () => void }
             />
           </div>
 
+          {addMutation.isError && (
+            <p role="alert" className="text-sm text-rose-600">{apiErrorMessage(addMutation.error)}</p>
+          )}
+
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
-              onClick={onClose}
+              onClick={close}
             >
               Cancel
             </Button>
@@ -279,16 +300,18 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
             {showPositions ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
             Holdings
           </Button>
-          <Button variant="outline" asChild>
-            <a
-              href={`https://app.zerion.io/${wallet.address}/overview`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <ExternalLink className="size-3.5" />
-              Zerion
-            </a>
-          </Button>
+          {!isBitcoinKey(wallet.address) && (
+            <Button variant="outline" asChild>
+              <a
+                href={`https://app.zerion.io/${wallet.address}/overview`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink className="size-3.5" />
+                Zerion
+              </a>
+            </Button>
+          )}
         </div>
 
         {syncMutation.isError && (
@@ -326,17 +349,112 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
   );
 }
 
+// ---- Kraken Card ----
+function KrakenCard({ kraken, locked }: { kraken: KrakenData; locked: boolean }) {
+  const syncMutation = useSyncKraken();
+  const deleteMutation = useDeleteKraken();
+  const error = syncMutation.error ?? deleteMutation.error;
+  const total = (kind: 'crypto' | 'cash') =>
+    kraken.balances.reduce((sum, b) => sum + (b.kind === kind ? b.valueChf ?? 0 : 0), 0);
+  const unpriced = kraken.balances.filter((b) => b.valueChf === null);
+  // Unpriced balances first: they are the ones that need attention.
+  const sorted = [...kraken.balances].sort((a, b) => (b.valueChf ?? Number.MAX_VALUE) - (a.valueChf ?? Number.MAX_VALUE));
+
+  return (
+    <Card>
+      <CardContent className="p-6">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-sm font-semibold text-stone-900">Kraken</p>
+            <p className="text-xs text-stone-500">
+              {kraken.lastSynced ? `Last synced: ${formatDate(kraken.lastSynced.split('T')[0])}` : 'Not synced yet'}
+            </p>
+          </div>
+          {kraken.lastSynced && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Remove Kraken balances"
+              onClick={() => deleteMutation.mutate()}
+              disabled={deleteMutation.isPending || syncMutation.isPending}
+              className="text-stone-400 hover:text-rose-500"
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          )}
+        </div>
+
+        <p className="mt-4 text-2xl font-bold text-stone-900">{formatCurrency(total('crypto'))}</p>
+        <p className="mt-1 text-sm text-stone-500">plus {formatCurrency(total('cash'))} in fiat, counted as cash</p>
+
+        {unpriced.length > 0 && (
+          <p className="mt-3 flex items-center gap-1.5 text-sm text-amber-700">
+            <AlertTriangle className="size-4 shrink-0" />
+            No price for {unpriced.map((b) => b.asset).join(', ')}. The totals leave {unpriced.length === 1 ? 'it' : 'them'} out.
+          </p>
+        )}
+
+        <Button
+          variant="outline"
+          className="mt-4 w-full"
+          onClick={() => syncMutation.mutate()}
+          disabled={!kraken.configured || syncMutation.isPending || deleteMutation.isPending}
+        >
+          <RefreshCw className={cn('size-3.5', syncMutation.isPending && 'animate-spin')} />
+          {syncMutation.isPending ? 'Syncing...' : 'Sync'}
+        </Button>
+
+        {!kraken.configured && (
+          <p className="mt-3 text-sm text-stone-500">
+            {locked
+              ? 'The API keys are locked. Unlock them to sync again. These are the last synced balances.'
+              : 'The API key is no longer set, so these balances stay as they are until you remove them.'}
+          </p>
+        )}
+        {error && <p role="alert" className="mt-3 text-sm text-rose-600">{apiErrorMessage(error)}</p>}
+
+        {sorted.length > 0 && (
+          <>
+            <Separator className="my-4" />
+            <div className="divide-y divide-stone-50">
+              {sorted.map((b) => (
+                <div key={b.id} className="flex items-center justify-between gap-3 py-2.5">
+                  <div>
+                    <p className="text-sm font-medium text-stone-900">
+                      {b.symbol}
+                      {b.asset.includes('.') && <span className="ml-1.5 text-xs font-normal text-stone-400">{b.asset}</span>}
+                    </p>
+                    <p className="text-xs text-stone-500">
+                      {b.quantity.toLocaleString('de-CH', { maximumFractionDigits: 8 })} {b.symbol}
+                    </p>
+                  </div>
+                  <p className={cn('text-sm font-medium', b.valueChf === null ? 'text-amber-700' : 'text-stone-900')}>
+                    {b.valueChf === null ? 'Unpriced' : formatCurrency(b.valueChf)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 // ---- Main Page ----
 export default function Crypto() {
   const { data: wallets = [], isLoading } = useCryptoWallets();
   const { data: portfolio } = useCryptoPortfolio();
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
+  const { data: kraken } = useKraken();
+  const showKraken = kraken && (kraken.configured || kraken.lastSynced);
+  const locked = useApiKeys().data?.protection === 'locked';
   const [showAdd, setShowAdd] = useState(false);
 
   return (
     <PageLayout
       title="Crypto"
-      description="Track your crypto portfolio via Zerion"
+      description="Track wallets via Zerion, Bitcoin accounts by public key and your Kraken balances"
       actions={
         <Button onClick={() => setShowAdd(true)}>
           <Plus className="size-4" />
@@ -345,12 +463,12 @@ export default function Crypto() {
       }
     >
       <div className="flex flex-col gap-6">
-        {settings?.features.zerionEnabled === false && (
+        {settings?.features.zerionEnabled === false && !locked && (
           <Alert className="border-amber-200 bg-amber-50 text-amber-900">
             <AlertTriangle />
             <AlertTitle>Zerion API key not set</AlertTitle>
             <AlertDescription className="text-amber-800">
-              <p>Wallets can&apos;t sync without it. See API Keys in <Link to="/settings">Settings</Link> to add it.</p>
+              <p>Only Bitcoin keys can sync without it. See API Keys in <Link to="/settings">Settings</Link> to add it.</p>
             </AlertDescription>
           </Alert>
         )}
@@ -367,13 +485,15 @@ export default function Crypto() {
                   {formatCurrency(portfolio?.totalValueChf ?? 0)}
                 </p>
                 <p className="mt-1 text-sm text-stone-500">
-                  {portfolio?.walletCount ?? 0} wallet(s) tracked
+                  {portfolio?.walletCount ?? 0} wallet(s) tracked{showKraken && ', plus Kraken'}
                 </p>
               </div>
               <Wallet className="size-8 text-stone-300" />
             </div>
           </CardContent>
         </Card>
+
+        {showKraken && <KrakenCard kraken={kraken} locked={locked} />}
 
         {/* Wallet cards */}
         {isLoading ? (
@@ -388,7 +508,7 @@ export default function Crypto() {
               <Wallet className="size-10 text-stone-300" />
               <p className="mt-3 text-stone-600 font-medium">No wallets connected</p>
               <p className="mt-1 text-sm text-stone-400">
-                Add a wallet address to track your crypto portfolio via Zerion.
+                Add a wallet address or a Bitcoin account&apos;s extended public key.
               </p>
               <Button
                 onClick={() => setShowAdd(true)}
