@@ -76,4 +76,4 @@ export interface CategoryResult {
 }
 
 export type TransactionType = 'spending' | 'income' | 'transfer' | 'investment' | 'fee';
-export type Source = 'yuh' | 'revolut' | 'swisscard' | 'ikb' | 'zkb' | 'plasma-one';
+export type Source = 'yuh' | 'revolut' | 'swisscard' | 'ikb' | 'zkb' | 'plasma-one' | 'ubs' | 'postfinance';
