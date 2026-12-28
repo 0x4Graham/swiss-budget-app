@@ -21,6 +21,8 @@ check them against your statements. Nothing here is financial or tax advice.
 | Source | File |
 |---|---|
 | ZKB (own and joint account) | CSV |
+| UBS (account, not credit card) | CSV |
+| PostFinance (account, not credit card) | CSV, 2024 format or later |
 | Yuh (own and joint account) | CSV; portfolio PDF |
 | Revolut | CSV, including the consolidated statement |
 | Swisscard | CSV |
@@ -32,6 +34,10 @@ check them against your statements. Nothing here is financial or tax advice.
 Before a portfolio PDF is imported, the app compares the rows it read with the total on the statement. If they
 differ, it shows the gap and imports nothing unless you accept it. The current Saxo report has no total that covers
 only the positions, so compare that one yourself.
+
+The UBS and PostFinance imports were built from published format descriptions and have not been tried with a real
+export yet, so check the first import against your statement. The app keeps one account per bank, so import only one
+account from each.
 
 Banks change their export formats without notice. If a file no longer imports, please open an issue with a
 **made-up** sample, never a real statement.
