@@ -105,11 +105,10 @@ export class SaxoTokenError extends Error {
 }
 
 function tokenErrorDetail(data: unknown): string {
-  const text =
-    typeof data === 'string'
-      ? (/<title>([^<]*)<\/title>/i.exec(data.slice(0, TOKEN_ERROR_BODY_SCAN))?.[1] ?? data)
-      : JSON.stringify(data ?? {});
-  return text.slice(0, TOKEN_ERROR_BODY_SCAN).replace(/\s+/g, ' ').trim().slice(0, TOKEN_ERROR_DETAIL_MAX);
+  // Redact before cutting: a secret cut in half no longer matches and would leak its first part.
+  const body = redactText(typeof data === 'string' ? data : JSON.stringify(data ?? {})).slice(0, TOKEN_ERROR_BODY_SCAN);
+  const text = (typeof data === 'string' && /<title>([^<]*)<\/title>/i.exec(body)?.[1]) || body;
+  return text.replace(/\s+/g, ' ').trim().slice(0, TOKEN_ERROR_DETAIL_MAX);
 }
 
 class SaxoClient {
@@ -184,7 +183,7 @@ class SaxoClient {
       // Not chained as the cause: the request inside carries the app secret.
       if (!(err instanceof AxiosError)) throw new SaxoTokenError(null, redactText(String(err)));
       const { response } = err;
-      throw new SaxoTokenError(response?.status ?? null, redactText(response ? tokenErrorDetail(response.data) : err.message));
+      throw new SaxoTokenError(response?.status ?? null, response ? tokenErrorDetail(response.data) : redactText(err.message));
     }
   }
 

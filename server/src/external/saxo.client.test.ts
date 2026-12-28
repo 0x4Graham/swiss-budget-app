@@ -88,3 +88,12 @@ it('keeps the secret out of the error, also when Saxo echoes it', async () => {
   expect(err.cause).toBeUndefined();
   expect(JSON.stringify(safeError(err))).not.toContain(SENTINEL);
 });
+
+it.each([
+  ['the 200-character limit', 'x'.repeat(175)],
+  ['the scan limit', `<title>${' '.repeat(4070)}`],
+])('redacts a secret that straddles %s', async (_limit, prefix) => {
+  post.mockRejectedValue(refusal(401, `${prefix}${SENTINEL}</title>`));
+  const err = await exchangeError();
+  expect(err.message).not.toContain(SENTINEL.slice(0, 8));
+});
