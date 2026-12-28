@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { SaxoStatus } from '@/api/settings';
-import { SAXO_CONSENT_WINDOW_MS, SAXO_STATUS_POLL_MS, saxoStatusPollInterval } from './saxoConnect';
+import { isSaxoConnected, SAXO_CONSENT_WINDOW_MS, SAXO_STATUS_POLL_MS, saxoStatusPollInterval } from './saxoConnect';
 
 const status = (connected: boolean, refreshTokenExpired = false): SaxoStatus => ({
   configured: true,
   connected,
+  environment: 'live',
+  syncing: false,
   refreshTokenExpired,
+  refreshTokenExpiresAt: null,
   connectUrl: 'http://localhost:3001/api/saxo/connect',
 });
 
@@ -27,6 +30,28 @@ describe('saxoStatusPollInterval', () => {
 
   it('stops once connected', () => {
     expect(saxoStatusPollInterval(status(true), start, start)).toBe(false);
+  });
+
+  it('keeps waiting while the callback syncs after the token exchange', () => {
+    const syncing = { ...status(true), syncing: true };
+    expect(saxoStatusPollInterval(syncing, start, start)).toBe(SAXO_STATUS_POLL_MS);
+    expect(saxoStatusPollInterval(syncing, start, start + SAXO_CONSENT_WINDOW_MS)).toBe(false);
+  });
+
+  it('checks again at expiry and bounds the timer for clock skew and long lifetimes', () => {
+    const delay = (ms: number) => saxoStatusPollInterval({
+      ...status(true), refreshTokenExpiresAt: new Date(start + ms).toISOString(),
+    }, null, start);
+    expect(delay(60_000)).toBe(60_000);
+    expect(delay(0)).toBe(SAXO_STATUS_POLL_MS);
+    expect(delay(2_147_483_648)).toBe(2_147_483_647);
+    expect(saxoStatusPollInterval(status(true, true), null, start)).toBe(false);
+  });
+
+  it('ignores stored tokens when the app keys are unavailable', () => {
+    const locked = { ...status(true), configured: false };
+    expect(isSaxoConnected(locked)).toBe(false);
+    expect(saxoStatusPollInterval(locked, start, start)).toBe(false);
   });
 
   it('stops when the consent window closes', () => {

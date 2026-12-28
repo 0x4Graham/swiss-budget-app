@@ -107,9 +107,16 @@ Check the latest imported transactions and balances in an isolated restore befor
   **Sync**. No API key is needed. Hardware wallets keep one account per address type, each with its own key. Multisig
   and testnet keys are not supported.
 - For the optional **Saxo** integration, register a read-only app in the Saxo developer portal, enter its key and
-  secret under [API Keys](#api-keys) and set the other `SAXO_*` values. Open `/api/saxo/connect` on the
-  hostname in `SAXO_REDIRECT_URI` and finish consent in the same browser within ten minutes. Starting again
-  replaces the pending consent in that browser.
+  secret under [API Keys](#api-keys) and set the other `SAXO_*` values. Choose **Connect to Saxo** under
+  **Investments** or **Settings → API Keys** and finish consent in the same browser within ten minutes.
+  Sign-in imports live holdings and cash. Use **Sync Saxo** to update them, or **Refresh Prices** for quotes.
+  The PDF option remains available without a live API configuration.
+  - The running server [renews the session](https://openapi.help.saxo/hc/en-us/articles/4416637029649-How-do-I-get-an-access-token-that-lasts-longer-than-the-24H-token)
+    even when the browser is closed. If the machine sleeps, stays offline or leaves the keys locked past
+    the refresh deadline, or Saxo ends the session, choose **Reconnect to Saxo**.
+  - Where an ISIN is missing, the app can look up a supported exchange-qualified ticker and check the
+    quote against the broker currency and price. Quotes can be delayed. Without a quote, the table labels
+    the last broker price with its snapshot date.
 - For optional **Kraken** balances, create an API key with only the `Funds permissions - Query` permission. Leave trading,
   withdrawal and every other permission off, and do not share the key with another tool: Kraken can then reject requests as
   out of sequence. Enter the key and its secret under [API Keys](#api-keys), then press

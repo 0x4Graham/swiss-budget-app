@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RefreshCw, Upload, AlertTriangle, TrendingUp, TrendingDown } from 'lucide-react';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { HoldingsTable } from '@/components/investments/HoldingsTable';
+import { SaxoAction, SaxoFeedback } from '@/components/investments/SaxoAction';
+import { useSaxo } from '@/hooks/useSaxo';
 import { AssetAllocation } from '@/components/charts/AssetAllocation';
 import { CurrencyAllocation } from '@/components/charts/CurrencyAllocation';
 import {
@@ -68,6 +70,11 @@ export default function Investments() {
 
   // Nothing refreshes prices in the background, so opening the page could show old quotes. Refresh once on open when they are stale.
   const autoRefreshed = useRef(false);
+  const saxo = useSaxo(() => {
+    // The sync can bring in the first holding eligible for a quote.
+    autoRefreshed.current = true;
+    refreshPrices();
+  });
   // An ISIN is enough: the refresh looks up its ticker.
   const canBePriced = (holdings ?? []).some((h) => h.ticker || h.isin);
   useEffect(() => {
@@ -108,7 +115,7 @@ export default function Investments() {
   const pnlPositive = (summary.unrealizedPnl ?? 0) >= 0;
 
   const actions = (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Button
         variant="outline"
         onClick={() => yuhFileInputRef.current?.click()}
@@ -125,14 +132,16 @@ export default function Investments() {
         <Upload size={14} />
         {isPreviewing ? 'Checking...' : 'VIAC PDF'}
       </Button>
-      <Button
-        variant="outline"
-        onClick={() => saxoFileInputRef.current?.click()}
-        disabled={isProcessing}
-      >
-        <Upload size={14} />
-        {isPreviewing ? 'Checking...' : 'Saxo PDF'}
-      </Button>
+      {saxo.status && !saxo.keysLocked && (!saxo.status.configured || !saxo.live) ? (
+        <Button
+          variant="outline"
+          onClick={() => saxoFileInputRef.current?.click()}
+          disabled={isProcessing}
+        >
+          <Upload size={14} />
+          {isPreviewing ? 'Checking...' : 'Saxo PDF'}
+        </Button>
+      ) : <SaxoAction saxo={saxo} />}
       {ibkr?.configured && (
         <Button variant="outline" onClick={() => ibkrSync.mutate(undefined, { onSuccess: () => refreshPrices() })} disabled={ibkrSync.isPending}>
           <RefreshCw size={14} className={ibkrSync.isPending ? 'animate-spin' : ''} />
@@ -176,6 +185,7 @@ export default function Investments() {
       description="Portfolio holdings and live market data"
       actions={actions}
     >
+      <SaxoFeedback saxo={saxo} />
       {ibkrSync.isError && (
         <p role="alert" className="mb-6 text-sm text-red-600">{apiErrorMessage(ibkrSync.error)}</p>
       )}
@@ -259,11 +269,11 @@ export default function Investments() {
                   </div>
                 )}
                 {!pricesStale && (
-                  <p className="mt-1 text-[11px] text-emerald-600">Prices are fresh</p>
+                  <p className="mt-1 text-[11px] text-emerald-600">Latest quote is fresh</p>
                 )}
               </>
             ) : (
-              <p className="mt-1 text-sm text-stone-400 italic">No prices loaded</p>
+              <p className="mt-1 text-sm text-stone-400 italic">No quotes loaded</p>
             )}
           </CardContent>
         </Card>
