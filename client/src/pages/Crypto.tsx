@@ -19,7 +19,7 @@ import { formatDate } from '@/utils/formatDate';
 import { cn } from '@/utils/cn';
 import { apiErrorMessage } from '@/api/client';
 import { fetchSettings } from '@/api/settings';
-import type { CryptoWallet, ZerionPortfolioData, TokenPosition } from '@/api/crypto';
+import { isBitcoinKey, type CryptoWallet, type ZerionPortfolioData, type TokenPosition } from '@/api/crypto';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -31,7 +31,7 @@ import { Separator } from '@/components/ui/separator';
 
 // ---- Schema ----
 const addWalletSchema = z.object({
-  address: z.string().min(10, 'Enter a valid wallet address'),
+  address: z.string().trim().min(10, 'Enter a valid wallet address or Bitcoin key'),
   label: z.string().optional(),
 });
 
@@ -43,34 +43,47 @@ function AddWalletForm({ open, onClose }: { open: boolean; onClose: () => void }
   const {
     register,
     handleSubmit,
+    reset,
     formState: { errors },
   } = useForm<AddWalletFormValues>({
     resolver: zodResolver(addWalletSchema),
   });
 
-  async function onSubmit(data: AddWalletFormValues) {
-    await addMutation.mutateAsync(data);
+  function close() {
+    reset();
+    addMutation.reset();
     onClose();
   }
 
+  function onSubmit(data: AddWalletFormValues) {
+    addMutation.mutate(data, { onSuccess: close });
+  }
+
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+    <Dialog open={open} onOpenChange={(v) => !v && close()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Add Wallet</DialogTitle>
           <DialogDescription>
-            Zerion tracks all chains automatically — just enter your address.
+            Enter an EVM or Solana address, tracked on all chains via Zerion, or the extended public key of a
+            Bitcoin account.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
-            <Label>Wallet Address</Label>
+            <Label htmlFor="wallet-address">Address or Bitcoin key</Label>
             <Input
               {...register('address')}
+              id="wallet-address"
               className="font-mono"
-              placeholder="0x... or sol..."
+              placeholder="0x..., Solana address, xpub..., ypub... or zpub..."
+              autoComplete="off"
+              spellCheck={false}
             />
+            <p className="text-xs text-stone-500">
+              For Bitcoin, add one key per account. Never enter a private key or recovery phrase.
+            </p>
             {errors.address && (
               <p className="text-xs text-rose-500">{errors.address.message}</p>
             )}
@@ -84,11 +97,15 @@ function AddWalletForm({ open, onClose }: { open: boolean; onClose: () => void }
             />
           </div>
 
+          {addMutation.isError && (
+            <p role="alert" className="text-sm text-rose-600">{apiErrorMessage(addMutation.error)}</p>
+          )}
+
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
-              onClick={onClose}
+              onClick={close}
             >
               Cancel
             </Button>
@@ -279,16 +296,18 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
             {showPositions ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
             Holdings
           </Button>
-          <Button variant="outline" asChild>
-            <a
-              href={`https://app.zerion.io/${wallet.address}/overview`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <ExternalLink className="size-3.5" />
-              Zerion
-            </a>
-          </Button>
+          {!isBitcoinKey(wallet.address) && (
+            <Button variant="outline" asChild>
+              <a
+                href={`https://app.zerion.io/${wallet.address}/overview`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink className="size-3.5" />
+                Zerion
+              </a>
+            </Button>
+          )}
         </div>
 
         {syncMutation.isError && (
@@ -336,7 +355,7 @@ export default function Crypto() {
   return (
     <PageLayout
       title="Crypto"
-      description="Track your crypto portfolio via Zerion"
+      description="Track wallets via Zerion and Bitcoin accounts by public key"
       actions={
         <Button onClick={() => setShowAdd(true)}>
           <Plus className="size-4" />
@@ -350,7 +369,7 @@ export default function Crypto() {
             <AlertTriangle />
             <AlertTitle>Zerion API key not set</AlertTitle>
             <AlertDescription className="text-amber-800">
-              <p>Wallets can&apos;t sync without it. See API Keys in <Link to="/settings">Settings</Link> to add it.</p>
+              <p>Only Bitcoin keys can sync without it. See API Keys in <Link to="/settings">Settings</Link> to add it.</p>
             </AlertDescription>
           </Alert>
         )}
@@ -388,7 +407,7 @@ export default function Crypto() {
               <Wallet className="size-10 text-stone-300" />
               <p className="mt-3 text-stone-600 font-medium">No wallets connected</p>
               <p className="mt-1 text-sm text-stone-400">
-                Add a wallet address to track your crypto portfolio via Zerion.
+                Add a wallet address or a Bitcoin account&apos;s extended public key.
               </p>
               <Button
                 onClick={() => setShowAdd(true)}

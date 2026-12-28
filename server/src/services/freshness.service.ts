@@ -9,6 +9,7 @@ import { max, sql } from 'drizzle-orm';
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { holdingSourceGroup } from '../utils/holding-source.js';
+import { isBitcoinKey } from './bitcoin.service.js';
 
 export type FreshnessStatus = 'ok' | 'stale' | 'missing';
 
@@ -71,7 +72,7 @@ export async function getSourceFreshness(now = new Date()): Promise<SourceFreshn
   }
 
   for (const w of await db.select().from(schema.cryptoWallets)) {
-    inputs.push({ group: 'Crypto', source: w.label || `${w.address.slice(0, 6)}…`, lastUpdated: w.lastSynced ?? null, expectedEveryDays: 7, hint: 'Sync wallets (Crypto page). Zerion demo tier: 300 calls/day.' });
+    inputs.push({ group: 'Crypto', source: w.label || `${w.address.slice(0, 6)}…`, lastUpdated: w.lastSynced ?? null, expectedEveryDays: 7, hint: `Sync wallets (Crypto page).${isBitcoinKey(w.address) ? '' : ' Zerion demo tier: 300 calls/day.'}` });
   }
 
   for (const p of await db.select().from(schema.pillar3a)) {
