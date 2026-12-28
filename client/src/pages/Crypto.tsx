@@ -17,6 +17,7 @@ import {
   useSyncKraken,
   useDeleteKraken,
 } from '@/hooks/useCrypto';
+import { useApiKeys } from '@/hooks/useApiKeys';
 import { formatCurrency } from '@/utils/formatCurrency';
 import { formatDate } from '@/utils/formatDate';
 import { cn } from '@/utils/cn';
@@ -349,7 +350,7 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
 }
 
 // ---- Kraken Card ----
-function KrakenCard({ kraken }: { kraken: KrakenData }) {
+function KrakenCard({ kraken, locked }: { kraken: KrakenData; locked: boolean }) {
   const syncMutation = useSyncKraken();
   const deleteMutation = useDeleteKraken();
   const error = syncMutation.error ?? deleteMutation.error;
@@ -405,7 +406,9 @@ function KrakenCard({ kraken }: { kraken: KrakenData }) {
 
         {!kraken.configured && (
           <p className="mt-3 text-sm text-stone-500">
-            The API key is no longer set, so these balances stay as they are until you remove them.
+            {locked
+              ? 'The API keys are locked. Unlock them to sync again. These are the last synced balances.'
+              : 'The API key is no longer set, so these balances stay as they are until you remove them.'}
           </p>
         )}
         {error && <p role="alert" className="mt-3 text-sm text-rose-600">{apiErrorMessage(error)}</p>}
@@ -445,6 +448,7 @@ export default function Crypto() {
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
   const { data: kraken } = useKraken();
   const showKraken = kraken && (kraken.configured || kraken.lastSynced);
+  const locked = useApiKeys().data?.protection === 'locked';
   const [showAdd, setShowAdd] = useState(false);
 
   return (
@@ -459,7 +463,7 @@ export default function Crypto() {
       }
     >
       <div className="flex flex-col gap-6">
-        {settings?.features.zerionEnabled === false && (
+        {settings?.features.zerionEnabled === false && !locked && (
           <Alert className="border-amber-200 bg-amber-50 text-amber-900">
             <AlertTriangle />
             <AlertTitle>Zerion API key not set</AlertTitle>
@@ -489,7 +493,7 @@ export default function Crypto() {
           </CardContent>
         </Card>
 
-        {showKraken && <KrakenCard kraken={kraken} />}
+        {showKraken && <KrakenCard kraken={kraken} locked={locked} />}
 
         {/* Wallet cards */}
         {isLoading ? (
