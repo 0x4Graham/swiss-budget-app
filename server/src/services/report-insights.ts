@@ -3,6 +3,7 @@
  * calculated by the server and says what it is a share of, so that a share of spending is not
  * mistaken for a share of income.
  */
+import { config } from '../config.js';
 import * as llm from './llm.service.js';
 import { logger } from '../utils/logger.js';
 import type { MonthlyReport } from './report.service.js';
@@ -26,6 +27,10 @@ function costLine(label: string, c: Cost): string {
 
 function change(rate: number | null): string {
   return rate === null ? 'change unavailable' : `${rate > 0 ? '+' : ''}${rate.toFixed(1)}% compared with the previous month`;
+}
+
+function modelOptions(maxTokens: number) {
+  return { temperature: 0.5, maxTokens, disableReasoning: config().OPENAI_COMPATIBLE_DISABLE_REPORT_REASONING };
 }
 
 /** The figures the model may use, each with its base. */
@@ -71,7 +76,7 @@ RULES:
 - Swiss context: CHF 400-600/month groceries is typical for one person, 20%+ savings rate is good
 - Do NOT use bullet points, numbering, or markdown
 - Output each insight on its own line, separated by newlines
-- No headers, no intro, no conclusion — just the insights`, { temperature: 0.5, maxTokens: 800 });
+- No headers, no intro, no conclusion — just the insights`, modelOptions(800));
   if (!response) {
     logger.warn('Model returned no response for commentary');
     return null;
@@ -163,6 +168,6 @@ When asked how much is left, use the saved amount or savings rate. Be specific w
     },
     ...history,
     { role: 'user', content: question },
-  ], { temperature: 0.5, maxTokens: 512 });
+  ], modelOptions(512));
   return answer || 'Sorry, I couldn\'t generate a response. Try again.';
 }

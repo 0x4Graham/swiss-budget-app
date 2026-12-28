@@ -211,9 +211,21 @@ OPENAI_COMPATIBLE_MODEL=qwen4
 ```
 
 Use the API root and exact model ID for your server. The app sends non-streaming requests to
-`/chat/completions` with `max_completion_tokens` and reads the first reply's text. Choose a model
-that can answer within short limits. A reasoning model can spend the entire 30-token categorisation
-budget before returning any text. If the server requires a bearer token, enter it under [API Keys](#api-keys).
+`/chat/completions` with `max_completion_tokens` and reads the first reply's text.
+If the server requires a bearer token, enter it under [API Keys](#api-keys).
+
+A reasoning model can spend its token budget before returning an answer. If your
+server supports `reasoning_effort: "none"`, you can disable reasoning for either
+task independently. Both settings default to `false`.
+
+- `OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING=true` applies to transaction labels (30 tokens).
+- `OPENAI_COMPATIBLE_DISABLE_REPORT_REASONING=true` applies to monthly commentary
+  (800 tokens) and report chat (512 tokens).
+
+Dashboard insights keep the server's default effort.
+
+If the server rejects the setting, labels stay empty, the commentary uses its built-in rules and chat asks you to
+try again. The server log then shows `Model chat request failed` with the status, usually 400. Turn the setting off again.
 
 Settings shows **Model listed** when `/models` includes the configured ID. This check does not send
 a prompt. If the server omits the model list, Settings shows **Configured** and chat can still work.
