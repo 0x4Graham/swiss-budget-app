@@ -129,9 +129,9 @@ and cash at face value. Portfolio marks both, as well as futures and CFDs, which
 is the size of the contract.
 
 **Refresh Prices** looks up the ticker of each holding by ISIN on Yahoo, then by the IBKR symbol for US securities, then on
-Finnhub, and stores it if its price is within
-20% of the broker's. It also runs after an IBKR sync and when you open the page with old prices. Holdings
-without a match keep the **Map** badge, where you can enter a ticker yourself.
+Finnhub, and stores it if its price is within 20% of the broker's. It also runs after an IBKR sync and when you open the
+page with old prices. Holdings without a match keep the **Map** badge, where you can enter a ticker yourself. They are
+looked up again after a day, or when the broker's price changes.
 
 ## Portfolio committee
 

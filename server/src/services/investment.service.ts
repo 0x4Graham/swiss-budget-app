@@ -21,6 +21,18 @@ const PRICE_FRESHNESS_MS = 15 * 60 * 1000;
 /** Furthest a ticker's price may be from the broker's and still count as the same security. */
 const MAX_PRICE_GAP = 0.2;
 
+/** How long a holding without a matching ticker is left alone, unless its broker price changes. */
+const LOOKUP_RETRY_MS = 24 * 60 * 60 * 1000;
+
+/** No ticker lookup starts after this long: the browser waits 30 s for the whole refresh. */
+const LOOKUP_BUDGET_MS = 10_000;
+
+/** Lookups that found no match, by ISIN. In memory: a restart tries them again. */
+export const unmatchedTickers = new Map<string, { price: number; at: number }>();
+
+/** IBKR categories quoted in percent of the nominal amount, which their quantity counts. */
+const PERCENT_QUOTED = new Set(['BOND', 'BILL']);
+
 /** 7-day candle default window */
 const DEFAULT_CANDLE_DAYS = 7;
 
@@ -398,7 +410,8 @@ export async function getHoldings(): Promise<HoldingWithPrice[]> {
       costRate !== null &&
       priceRate !== null
     ) {
-      unrealizedPnl = row.quantity * (price.currentPrice * priceRate - row.averagePrice * costRate);
+      const units = row.assetClass && PERCENT_QUOTED.has(row.assetClass) ? row.quantity / 100 : row.quantity;
+      unrealizedPnl = units * (price.currentPrice * priceRate - row.averagePrice * costRate);
     }
 
     return {
@@ -503,16 +516,27 @@ async function mapMissingTickers(): Promise<void> {
   const missing = new Map<string, { name: string; price: number; currency: string }>();
   for (const h of await currentHoldings()) {
     if (!h.isin || mapped.has(h.isin) || !h.marketPrice || h.marketPrice <= 0) continue;
+    const miss = unmatchedTickers.get(h.isin);
+    if (miss?.price === h.marketPrice && Date.now() - miss.at < LOOKUP_RETRY_MS) continue;
     missing.set(h.isin, { name: h.securityName, price: h.marketPrice, currency: h.currency });
   }
 
+  const started = Date.now();
+  const markUnmatched = (isin: string, price: number) => unmatchedTickers.set(isin, { price, at: Date.now() });
   for (const [isin, holding] of missing) {
+    if (Date.now() - started > LOOKUP_BUDGET_MS) return;
     try {
       const ticker = (await yahooClient.findTicker(isin)) ?? usTicker(isin, holding.name) ?? (await finnhubClient.resolveISIN(isin))?.ticker;
-      const quote = ticker ? await yahooClient.getQuote(ticker) : null;
-      if (!ticker || !quote?.currency) continue;
+      if (!ticker) {
+        markUnmatched(isin, holding.price);
+        continue;
+      }
+      const quote = await yahooClient.getQuote(ticker);
+      if (!quote?.currency) continue;
       const rate = await getRate(new Date().toISOString(), quote.currency, holding.currency).catch(() => null);
-      if (rate === null || Math.abs((quote.currentPrice * rate) / holding.price - 1) > MAX_PRICE_GAP) {
+      if (rate === null) continue;
+      if (Math.abs((quote.currentPrice * rate) / holding.price - 1) > MAX_PRICE_GAP) {
+        markUnmatched(isin, holding.price);
         logger.warn({ isin, ticker }, 'Ticker price does not match the broker price; not mapped');
         continue;
       }
