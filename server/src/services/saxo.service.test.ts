@@ -8,15 +8,18 @@ vi.mock('../external/saxo.client.js', () => ({
   loadSaxoConfig: () => ({ environment: 'live' }),
   saxoClient: { get: vi.fn() },
 }));
-vi.mock('./fx.service.js', () => ({ convertToChf: vi.fn() }));
+vi.mock('./fx.service.js', () => ({ convertToChf: vi.fn(), getRate: vi.fn(async () => 1) }));
+vi.mock('../external/yahoo.client.js', () => ({ yahooClient: { getQuote: vi.fn() } }));
 
 import { db, sqlite } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { saxoClient } from '../external/saxo.client.js';
+import { yahooClient } from '../external/yahoo.client.js';
 import { clearAllTables, closeAndRemove, migrateTestDb } from '../test-utils/db.js';
 import { convertToChf } from './fx.service.js';
 import { syncSaxoPortfolio } from './saxo.service.js';
 import { emptySnapshotRow } from './current-holdings.js';
+import { getHoldings, refreshPrices } from './investment.service.js';
 
 const date = '2026-05-31';
 const positions = { Data: [{
@@ -45,6 +48,37 @@ afterEach(() => vi.useRealTimers());
 afterAll(() => closeAndRemove(sqlite, testDir));
 
 describe('syncSaxoPortfolio', () => {
+  it('prices a newly synced Swiss ETF without an ISIN and uses the net position average cost', async () => {
+    get.mockResolvedValueOnce({ Data: [{
+      NetPositionBase: { Amount: 2, Uic: 42, AssetType: 'Etf', OpenPrice: 1 },
+      NetPositionView: { MarketValue: 80, CurrentPrice: 40, AverageOpenPrice: 35 },
+      DisplayAndFormat: { Symbol: 'EXMP:xswx', Description: 'Example fund', Currency: 'CHF' },
+    }] }).mockResolvedValueOnce({ Data: [] });
+    await syncSaxoPortfolio();
+    expect(await getHoldings()).toMatchObject([{
+      securityName: 'Saxo Example fund', isin: null, marketPrice: 40, averagePrice: 35, valuationChf: 80, livePrice: null,
+    }]);
+    vi.mocked(yahooClient.getQuote).mockResolvedValue({
+      currentPrice: 42, currency: 'CHF', previousClose: 40, dayHigh: 43, dayLow: 40, dayOpen: 40, changePercent: 5,
+    });
+    expect(await refreshPrices()).toEqual({ refreshed: 1, errors: [] });
+    expect(yahooClient.getQuote).toHaveBeenCalledWith('EXMP.SW');
+    expect(await getHoldings()).toMatchObject([{
+      isin: null, ticker: 'EXMP.SW', livePrice: 42, livePriceCurrency: 'CHF', unrealizedPnl: 14, valuationChf: 80,
+    }]);
+    expect(db.select().from(schema.isinTickerMap).all()).toEqual([]);
+  });
+
+  it('ignores malformed average prices and never uses an assumed currency for an exchange quote', async () => {
+    get.mockResolvedValueOnce({ Data: [{
+      NetPositionBase: { Amount: 2, AssetType: 'Stock', OpenPrice: 1 },
+      NetPositionView: { CurrentPrice: 100, AverageOpenPrice: 'invalid' },
+      DisplayAndFormat: { Symbol: 'EXMP:xnas' },
+    }] }).mockResolvedValueOnce({ Data: [] });
+    await syncSaxoPortfolio();
+    expect(await getHoldings()).toMatchObject([{ averagePrice: null, ticker: null, marketPrice: 100 }]);
+  });
+
   it('prepares valuations before replacing the same-day positions and cash', async () => {
     const before = stored();
     get.mockResolvedValueOnce(positions).mockResolvedValueOnce(accounts).mockResolvedValueOnce({ CashBalance: 35 });

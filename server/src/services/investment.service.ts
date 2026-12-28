@@ -6,7 +6,7 @@ import { yahooClient } from '../external/yahoo.client.js';
 import type { YuhHolding } from '../parsers/yuh-pdf.js';
 import { logger } from '../utils/logger.js';
 import { getRate } from './fx.service.js';
-import { currentHoldings, replaceSnapshotHoldings, type InvestmentSource } from './current-holdings.js';
+import { currentHoldings, replaceSnapshotHoldings, type HoldingRow, type InvestmentSource } from './current-holdings.js';
 
 export interface CashAccountUpdate {
   currency: string;
@@ -355,6 +355,28 @@ export function upsertCashAccount(
 // Holdings query
 // ---------------------------------------------------------------------------
 
+// Yahoo suffixes for Saxo's exchange-qualified listings. Never use a bare
+// symbol from an unknown exchange: it could be a different US security.
+const SAXO_SUFFIX: Record<string, string> = {
+  xswx: '.SW', xvtx: '.SW', xams: '.AS', xlon: '.L', xetr: '.DE', xpar: '.PA', xmil: '.MI',
+  xnas: '', xnys: '', arcx: '', xase: '',
+};
+
+function saxoTicker(row: HoldingRow): string | null {
+  if (row.isin || !row.saxoSymbol || !row.marketPrice || row.marketPrice <= 0) return null;
+  if (!['Stock', 'Etf', 'Etc', 'Etn'].includes(row.assetClass ?? '')) return null;
+  const listing = /^([A-Z0-9]{1,17}):([a-zA-Z]{4})$/.exec(row.saxoSymbol);
+  if (!listing) return null;
+  const suffix = SAXO_SUFFIX[listing[2].toLowerCase()];
+  return suffix === undefined ? null : listing[1] + suffix;
+}
+
+/** Recheck the shared cache too: another broker can refresh the same ticker. */
+function matchesSaxoListing(row: HoldingRow, quote: { currentPrice: number | null; currency: string | null }): boolean {
+  return quote.currency === row.currency && typeof quote.currentPrice === 'number' && row.marketPrice !== null &&
+    Math.abs(quote.currentPrice / row.marketPrice - 1) <= MAX_PRICE_GAP;
+}
+
 /** Return holdings from the most-recent snapshot, enriched with live prices. */
 export async function getHoldings(): Promise<HoldingWithPrice[]> {
   const rows = await currentHoldings();
@@ -375,12 +397,16 @@ export async function getHoldings(): Promise<HoldingWithPrice[]> {
   const mappingByIsin = new Map(mappings.map((m) => [m.isin, m]));
 
   // Fetch all price cache entries for tickers we know about
-  const tickers = mappings.map((m) => m.ticker).filter(Boolean);
-  const priceRows = tickers.length > 0
+  const tickers = new Set(mappings.map((m) => m.ticker));
+  for (const row of rows) {
+    const ticker = saxoTicker(row);
+    if (ticker) tickers.add(ticker);
+  }
+  const priceRows = tickers.size > 0
     ? await db
         .select()
         .from(schema.priceCache)
-        .where(inArray(schema.priceCache.ticker, tickers))
+        .where(inArray(schema.priceCache.ticker, [...tickers]))
     : [];
 
   const priceByTicker = new Map(priceRows.map((p) => [p.ticker, p]));
@@ -396,7 +422,9 @@ export async function getHoldings(): Promise<HoldingWithPrice[]> {
 
   return rows.map((row) => {
     const mapping = row.isin ? mappingByIsin.get(row.isin) : undefined;
-    const price = mapping ? priceByTicker.get(mapping.ticker) : undefined;
+    const ticker = mapping?.ticker ?? saxoTicker(row);
+    const cached = ticker ? priceByTicker.get(ticker) : undefined;
+    const price = cached && (mapping || matchesSaxoListing(row, cached)) ? cached : undefined;
 
     const costRate = rateToChf.get(row.currency) ?? null;
     const priceRate = rateToChf.get(price?.currency ?? row.currency) ?? null;
@@ -418,7 +446,7 @@ export async function getHoldings(): Promise<HoldingWithPrice[]> {
       id: row.id,
       securityName: row.securityName,
       isin: row.isin,
-      ticker: mapping?.ticker ?? null,
+      ticker,
       exchange: mapping?.exchange ?? null,
       assetClass: row.assetClass,
       currency: row.currency,
@@ -445,12 +473,34 @@ export async function getHoldings(): Promise<HoldingWithPrice[]> {
 
 /** Find missing tickers, then refresh prices for all holdings that have one. */
 export async function refreshPrices(): Promise<{ refreshed: number; errors: string[] }> {
-  await mapMissingTickers();
+  const started = Date.now();
+  const holdings = await currentHoldings();
+  await mapMissingTickers(holdings, started);
   const mappings = await db.select().from(schema.isinTickerMap);
   const errors: string[] = [];
   let refreshed = 0;
 
+  // Yahoo reports the currency Saxo listings need. Reuse a verified quote
+  // for any ISIN mapped to that ticker, and keep the usual fallback on failure.
+  const seen = new Set<string>();
+  const quoted = new Set<string>();
+  for (const holding of holdings) {
+    const ticker = saxoTicker(holding);
+    if (!ticker || seen.has(ticker)) continue;
+    if (Date.now() - started >= LOOKUP_BUDGET_MS) break;
+    seen.add(ticker);
+    const quote = await yahooClient.getQuote(ticker);
+    if (!quote || !matchesSaxoListing(holding, quote)) {
+      errors.push(`No matching quote for ${ticker}`);
+      continue;
+    }
+    await saveQuote(ticker, quote);
+    quoted.add(ticker);
+    refreshed++;
+  }
+
   for (const mapping of mappings) {
+    if (quoted.has(mapping.ticker)) continue;
     if (!(await refreshQuote(mapping.ticker))) {
       errors.push(`No quote returned for ${mapping.ticker}`);
       continue;
@@ -511,20 +561,19 @@ function usTicker(isin: string, name: string): string | null {
  * Map current holdings that have an ISIN but no ticker. An ISIN trades on several exchanges, so a
  * ticker is only stored when its price agrees with the broker's. The rest stay for manual mapping.
  */
-async function mapMissingTickers(): Promise<void> {
+async function mapMissingTickers(holdings: HoldingRow[], started: number): Promise<void> {
   const mapped = new Set((await getISINMappings()).map((m) => m.isin));
   const missing = new Map<string, { name: string; price: number; currency: string }>();
-  for (const h of await currentHoldings()) {
+  for (const h of holdings) {
     if (!h.isin || mapped.has(h.isin) || !h.marketPrice || h.marketPrice <= 0) continue;
     const miss = unmatchedTickers.get(h.isin);
     if (miss?.price === h.marketPrice && Date.now() - miss.at < LOOKUP_RETRY_MS) continue;
     missing.set(h.isin, { name: h.securityName, price: h.marketPrice, currency: h.currency });
   }
 
-  const started = Date.now();
   const markUnmatched = (isin: string, price: number) => unmatchedTickers.set(isin, { price, at: Date.now() });
   for (const [isin, holding] of missing) {
-    if (Date.now() - started > LOOKUP_BUDGET_MS) return;
+    if (Date.now() - started >= LOOKUP_BUDGET_MS) return;
     try {
       const ticker = (await yahooClient.findTicker(isin)) ?? usTicker(isin, holding.name) ?? (await finnhubClient.resolveISIN(isin))?.ticker;
       if (!ticker) {

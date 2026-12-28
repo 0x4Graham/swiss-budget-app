@@ -1,6 +1,7 @@
 import { cn } from '@/utils/cn';
 import { Badge } from '@/components/ui/badge';
 import { formatCurrency, formatPercent } from '@/utils/formatCurrency';
+import { formatDate } from '@/utils/formatDate';
 import { getPriceFreshness } from '@/hooks/useLivePrices';
 
 interface LivePriceBadgeProps {
@@ -8,6 +9,7 @@ interface LivePriceBadgeProps {
   changePercent: number | null;
   currency?: string;
   priceUpdatedAt?: string | null;
+  snapshotDate: string | null;
   showStaleIndicator?: boolean;
   className?: string;
 }
@@ -17,6 +19,7 @@ export function LivePriceBadge({
   changePercent,
   currency = 'USD',
   priceUpdatedAt,
+  snapshotDate,
   showStaleIndicator = true,
   className,
 }: LivePriceBadgeProps) {
@@ -36,7 +39,11 @@ export function LivePriceBadge({
         {formatCurrency(price, currency)}
       </span>
 
-      {changePercent !== null && (
+      {snapshotDate !== null && (
+        <span className="text-[11px] text-stone-500">Broker snapshot · {formatDate(snapshotDate)}</span>
+      )}
+
+      {snapshotDate === null && changePercent !== null && (
         <Badge
           variant="ghost"
           className={cn(
@@ -48,7 +55,7 @@ export function LivePriceBadge({
         </Badge>
       )}
 
-      {showStaleIndicator && isStale && minutesOld !== null && (
+      {snapshotDate === null && showStaleIndicator && isStale && minutesOld !== null && (
         <span className="text-[10px] text-amber-500" title={`Price is ${minutesOld} min old`}>
           {minutesOld}m ago
         </span>

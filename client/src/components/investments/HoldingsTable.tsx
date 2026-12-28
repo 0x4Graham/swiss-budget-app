@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { csvCell } from '@/utils/csv';
 import { cn } from '@/utils/cn';
@@ -32,7 +32,12 @@ export function HoldingsTable({ holdings, unresolvedISINs }: HoldingsTableProps)
     securityName?: string;
   }>({ open: false, isin: '' });
 
-  const { sorted, sortKey, sortDir, toggleSort } = useSortable(holdings, 'valuationChf', 'desc');
+  const positions = useMemo(() => holdings.map((h) => ({
+    ...h,
+    displayPrice: h.livePrice ?? h.marketPrice,
+    quoteCurrency: h.livePrice === null ? null : h.livePriceCurrency ?? h.currency,
+  })), [holdings]);
+  const { sorted, sortKey, sortDir, toggleSort } = useSortable(positions, 'valuationChf', 'desc');
 
   const unresolvedSet = new Set(unresolvedISINs);
 
@@ -59,6 +64,7 @@ export function HoldingsTable({ holdings, unresolvedISINs }: HoldingsTableProps)
       'Portfolio weight percent',
       'Snapshot date',
       'Price updated at',
+      'Live price currency',
     ];
 
     const rows = sorted.map((h) => [
@@ -79,6 +85,7 @@ export function HoldingsTable({ holdings, unresolvedISINs }: HoldingsTableProps)
       h.portfolioPercentage,
       h.snapshotDate,
       h.priceUpdatedAt,
+      h.quoteCurrency,
     ]);
 
     const csv = [headers, ...rows]
@@ -129,7 +136,7 @@ export function HoldingsTable({ holdings, unresolvedISINs }: HoldingsTableProps)
               <TableHead className="px-4 py-3 text-xs font-medium text-stone-500 uppercase tracking-wide">Ticker</TableHead>
               <TableHead className="px-4 py-3"><SortableHeader label="Qty" sortKey="quantity" activeSortKey={sortKey} direction={sortDir} onToggle={toggleSort} align="right" /></TableHead>
               <TableHead className="px-4 py-3"><SortableHeader label="Avg Price" sortKey="averagePrice" activeSortKey={sortKey} direction={sortDir} onToggle={toggleSort} align="right" /></TableHead>
-              <TableHead className="px-4 py-3"><SortableHeader label="Live Price" sortKey="livePrice" activeSortKey={sortKey} direction={sortDir} onToggle={toggleSort} align="right" /></TableHead>
+              <TableHead className="px-4 py-3"><SortableHeader label="Price" sortKey="displayPrice" activeSortKey={sortKey} direction={sortDir} onToggle={toggleSort} align="right" /></TableHead>
               <TableHead className="px-4 py-3 text-xs font-medium text-stone-500 uppercase tracking-wide text-right">7d</TableHead>
               <TableHead className="px-4 py-3"><SortableHeader label="Unreal. P&L" sortKey="unrealizedPnl" activeSortKey={sortKey} direction={sortDir} onToggle={toggleSort} align="right" /></TableHead>
               <TableHead className="px-4 py-3"><SortableHeader label="Value CHF" sortKey="valuationChf" activeSortKey={sortKey} direction={sortDir} onToggle={toggleSort} align="right" /></TableHead>
@@ -203,13 +210,14 @@ export function HoldingsTable({ holdings, unresolvedISINs }: HoldingsTableProps)
                       : '\u2014'}
                   </TableCell>
 
-                  {/* Live price */}
+                  {/* Quote or dated broker price */}
                   <TableCell className="px-4 py-3 text-right">
                     <LivePriceBadge
-                      price={h.livePrice}
+                      price={h.displayPrice}
                       changePercent={h.changePercent}
-                      currency={h.currency}
+                      currency={h.quoteCurrency ?? h.currency}
                       priceUpdatedAt={h.priceUpdatedAt}
+                      snapshotDate={h.livePrice === null ? h.snapshotDate : null}
                     />
                   </TableCell>
 

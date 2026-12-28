@@ -19,6 +19,7 @@ export interface HoldingWithPrice {
   portfolioPercentage: number | null;
   snapshotDate: string;
   livePrice: number | null;
+  livePriceCurrency: string | null;
   previousClose: number | null;
   changePercent: number | null;
   priceUpdatedAt: string | null;
