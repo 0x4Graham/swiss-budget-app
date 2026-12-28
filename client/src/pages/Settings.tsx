@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   XCircle,
 } from 'lucide-react';
+import { AiProvider } from '@/components/settings/AiProvider';
 import { ApiKeys } from '@/components/settings/ApiKeys';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -111,7 +112,8 @@ function ApiKeysTab() {
     if (saxoWaitingSince !== null && saxoConnected) void queryClient.invalidateQueries();
   }, [saxoConnected, saxoWaitingSince, queryClient]);
   const features = settings?.features;
-  const provider = features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
+  const chatGpt = features?.aiProvider === 'chatgpt';
+  const provider = chatGpt ? 'ChatGPT plan' : features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -124,8 +126,9 @@ function ApiKeysTab() {
             { label: 'Saxo (broker holdings)', enabled: saxoConnected, status: 'Connected', off: saxo?.configured ? 'Not connected' : undefined },
             {
               label: features?.aiEnabled && features.aiModel ? `${provider} · ${features.aiModel}` : `${provider} (AI)`,
-              enabled: features?.aiEnabled,
-              status: features?.aiModelListed ? 'Model listed' : 'Configured',
+              enabled: chatGpt ? features?.aiModelListed : features?.aiEnabled,
+              status: chatGpt ? 'Signed in' : features?.aiModelListed ? 'Model listed' : 'Configured',
+              off: chatGpt ? 'Not signed in' : undefined,
             },
           ].map((item) => (
             <div
@@ -164,6 +167,8 @@ function ApiKeysTab() {
       </div>
 
       <ApiKeys />
+
+      <AiProvider />
 
       {/* Exchange rates */}
       <FxRatesSection />
