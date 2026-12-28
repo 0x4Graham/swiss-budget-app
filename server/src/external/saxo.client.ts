@@ -29,6 +29,7 @@ import * as schema from '../db/schema.js';
 import { eq } from 'drizzle-orm';
 import { logger } from '../utils/logger.js';
 import { config } from '../config.js';
+import { redactText } from '../utils/safe-error.js';
 
 const ENVIRONMENTS = {
   live: {
@@ -60,14 +61,12 @@ export interface SaxoConfig {
 }
 
 export function loadSaxoConfig(): SaxoConfig | null {
-  const appKey = process.env.SAXO_APP_KEY;
-  const appSecret = process.env.SAXO_APP_SECRET;
+  const { SAXO_APP_KEY: appKey, SAXO_APP_SECRET: appSecret, SAXO_ENVIRONMENT: environment, SAXO_REDIRECT_URI } = config();
   if (!appKey || !appSecret) return null;
-  const environment: SaxoEnvironment = config().SAXO_ENVIRONMENT;
   return {
     appKey,
     appSecret,
-    redirectUri: process.env.SAXO_REDIRECT_URI || 'http://localhost:3001/api/saxo/callback',
+    redirectUri: SAXO_REDIRECT_URI ?? 'http://localhost:3001/api/saxo/callback',
     environment,
   };
 }
@@ -85,6 +84,29 @@ export class SaxoNotConnectedError extends Error {
     super(message);
     this.name = 'SaxoNotConnectedError';
   }
+}
+
+/** Saxo answers token failures with a whole HTML page; its title is the useful part. */
+const TOKEN_ERROR_BODY_SCAN = 4096;
+const TOKEN_ERROR_DETAIL_MAX = 200;
+
+/** A failed POST to Saxo's token endpoint. */
+export class SaxoTokenError extends Error {
+  /** Saxo's HTTP status, or null when no response arrived. */
+  readonly status: number | null;
+
+  constructor(status: number | null, detail: string) {
+    super(`Saxo token request failed: ${status ?? 'no response'} ${detail}`);
+    this.name = 'SaxoTokenError';
+    this.status = status;
+  }
+}
+
+function tokenErrorDetail(data: unknown): string {
+  // Redact before cutting: a secret cut in half no longer matches and would leak its first part.
+  const body = redactText(typeof data === 'string' ? data : JSON.stringify(data ?? {})).slice(0, TOKEN_ERROR_BODY_SCAN);
+  const text = (typeof data === 'string' && /<title>([^<]*)<\/title>/i.exec(body)?.[1]) || body;
+  return text.replace(/\s+/g, ' ').trim().slice(0, TOKEN_ERROR_DETAIL_MAX);
 }
 
 class SaxoClient {
@@ -105,7 +127,7 @@ class SaxoClient {
     const cfg = loadSaxoConfig();
     if (!cfg) {
       throw new SaxoNotConnectedError(
-        'SAXO_APP_KEY / SAXO_APP_SECRET are not set in .env — register an app at developer.saxo first.'
+        'The Saxo app key and secret are not set. Register an app at developer.saxo, then add them under API Keys in Settings.'
       );
     }
     return cfg;
@@ -146,6 +168,7 @@ class SaxoClient {
     const cfg = this.config();
     // Credentials go in the Basic header rather than the body — Saxo accepts
     // both, and this keeps the secret out of any body logging.
+    let token: TokenResponse;
     const basic = Buffer.from(`${cfg.appKey}:${cfg.appSecret}`).toString('base64');
     try {
       const { data } = await this.http.post<TokenResponse>(`${this.urls().auth}/token`, body, {
@@ -154,14 +177,19 @@ class SaxoClient {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
       });
-      return data;
+      token = data;
     } catch (err) {
-      const detail =
-        err instanceof AxiosError
-          ? `${err.response?.status} ${JSON.stringify(err.response?.data ?? {})}`
-          : String(err);
-      throw new Error(`Saxo token request failed: ${detail}`, { cause: err });
+      // Not chained as the cause: the request inside carries the app secret.
+      if (!(err instanceof AxiosError)) throw new SaxoTokenError(null, redactText(String(err)));
+      const { response } = err;
+      throw new SaxoTokenError(response?.status ?? null, response ? tokenErrorDetail(response.data) : redactText(err.message));
     }
+    const now = loadSaxoConfig();
+    if (now?.appKey !== cfg.appKey || now.appSecret !== cfg.appSecret) {
+      // disconnect() already ran; storing these tokens would bring the old app's connection back.
+      throw new Error('The Saxo app key or secret changed during the request');
+    }
+    return token;
   }
 
   private async persistTokens(token: TokenResponse): Promise<void> {
@@ -182,6 +210,11 @@ class SaxoClient {
       .onConflictDoUpdate({ target: schema.saxoTokens.id, set: row });
   }
 
+  /** Forget the tokens: Saxo issues them to one app, so they are useless once its key or secret changes. */
+  disconnect(): void {
+    db.delete(schema.saxoTokens).run();
+  }
+
   async getStatus(): Promise<{
     configured: boolean;
     connected: boolean;
@@ -191,8 +224,11 @@ class SaxoClient {
     refreshTokenExpired: boolean;
     lastRefreshedAt: string | null;
     lastError: string | null;
+    /** Where to start the sign-in: the consent cookie must be set on the host Saxo returns to. */
+    connectUrl: string | null;
   }> {
-    const configured = this.isConfigured();
+    const cfg = loadSaxoConfig();
+    const configured = cfg !== null;
     const row = await db
       .select()
       .from(schema.saxoTokens)
@@ -208,6 +244,7 @@ class SaxoClient {
       refreshTokenExpired: refreshExpiry !== null && refreshExpiry <= Date.now(),
       lastRefreshedAt: row?.lastRefreshedAt ?? null,
       lastError: row?.lastError ?? null,
+      connectUrl: cfg && URL.canParse('connect', cfg.redirectUri) ? new URL('connect', cfg.redirectUri).href : null,
     };
   }
 

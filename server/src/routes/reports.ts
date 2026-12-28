@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { validate } from '../middleware/validator.js';
 import { monthlyReport } from '../services/report.service.js';
-import { reportInsights } from '../services/report-insights.js';
+import { answerQuestion, reportCommentary } from '../services/report-insights.js';
 
 const router = Router();
 const period = z.object({
@@ -22,7 +22,7 @@ router.get('/:year/:month', validate(period, 'params'), async (req, res, next) =
   try {
     const { year, month } = req.params as unknown as z.infer<typeof period>;
     const report = await monthlyReport(year, month);
-    const commentary = await reportInsights(report);
+    const commentary = await reportCommentary(report);
     res.json({ success: true, data: { ...report, commentary } });
   } catch (err) {
     next(err);
@@ -33,8 +33,8 @@ router.post('/:year/:month/chat', validate(period, 'params'), validate(chat, 'bo
   try {
     const { year, month } = req.params as unknown as z.infer<typeof period>;
     const report = await monthlyReport(year, month);
-    const lines = await reportInsights(report, req.body as z.infer<typeof chat>);
-    res.json({ success: true, data: { answer: lines.join(' ') } });
+    const answer = await answerQuestion(report, req.body as z.infer<typeof chat>);
+    res.json({ success: true, data: { answer } });
   } catch (err) {
     next(err);
   }

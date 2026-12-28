@@ -14,7 +14,11 @@ import { clearAllTables, closeAndRemove, migrateTestDb } from '../test-utils/db.
 
 const path = '/api/reports/2026/1';
 const report = () => request(app).get(path).expect(200);
-const ask = (question: string) => request(app).post(`${path}/chat`).send({ question }).expect(200);
+/** Ask a question and return the figures the model was given for it. */
+const factsFor = async (question: string) => {
+  await request(app).post(`${path}/chat`).send({ question }).expect(200);
+  return vi.mocked(llm.chat).mock.calls.at(-1)![0][0]!.content;
+};
 const row = { source: 'zkb', currency: 'CHF', date: '2026-01-02', transactionType: 'spending' };
 const salary = { ...row, description: 'Salary', amount: 5000, transactionType: 'income' };
 const rent = { ...row, description: 'Rent', amount: -1780, category: 'Housing' };
@@ -25,8 +29,9 @@ beforeEach(() => {
   clearAllTables(sqlite);
   vi.stubEnv('AUTH_USERNAME', undefined);
   vi.stubEnv('AUTH_PASSWORD', undefined);
-  vi.spyOn(llm, 'isEnabled').mockReturnValue(true);
-  vi.spyOn(llm, 'chat').mockResolvedValue(null);
+  vi.spyOn(llm, 'isEnabled').mockReturnValue(false);
+  vi.spyOn(llm, 'modelSettings').mockReturnValue({ ...llm.modelSettings(), aiProvider: 'openai-compatible', aiEnabled: true });
+  vi.spyOn(llm, 'chat').mockResolvedValue('An answer');
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -35,18 +40,15 @@ afterEach(() => {
 afterAll(() => closeAndRemove(sqlite, dir));
 
 describe('monthly financial facts', () => {
-  it('distinguishes category shares, spending and savings even with a false premise', async () => {
+  it('gives chat both labelled shares of the figures shown in the report', async () => {
     db.insert(transactions).values([salary, rent, other, { ...rent, isDuplicate: true }]).run();
-    vi.mocked(llm.chat).mockResolvedValue('{"picks":[]}');
     const { data } = (await report()).body;
     expect(data.summary).toMatchObject({ income: 5000, spending: 3500, saved: 1500, spendingRate: 70, savingsRate: 30 });
     expect(data.byCategory[0]).toMatchObject({ total: 1780, percentage: 50.9, incomePercentage: 35.6 });
-    const answer = (await ask('Did Housing really use 50.9% of my income?')).body.data.answer;
-    expect(answer).toContain('50.9% of spending, 35.6% of income');
-    expect(data.commentary).toContain(answer);
-    const system = vi.mocked(llm.chat).mock.calls[0]![0][0]!.content;
-    expect(system).toContain('Housing (Rent)');
-    expect(system.match(/50\.9% of spending/g)).toHaveLength(1);
+    const facts = await factsFor('Did Housing really use 50.9% of my income?');
+    expect(facts).toMatch(/- Housing: CHF.1.780 \(50\.9% of spending, 35\.6% of income, 1 items\)/);
+    expect(facts).toContain('70.0% of income');
+    expect(facts).toContain('Savings rate: 30.0% of income');
   });
 
   it('shows undefined shares for missing income and keeps a negative balance', async () => {
@@ -54,10 +56,10 @@ describe('monthly financial facts', () => {
     const { data } = (await report()).body;
     expect(data.summary).toMatchObject({ saved: -1780, savingsRate: null, spendingRate: null });
     expect(data.byCategory[0]).toMatchObject({ percentage: 100, incomePercentage: null });
-    expect(data.commentary[0]).toContain('shortfall');
-    const answer = (await ask('What share of income went to housing?')).body.data.answer;
-    expect(answer).toContain('share of income unavailable');
-    expect(answer).not.toContain('0% of income');
+    expect(data.commentary[0]).toContain('spending exceeded income');
+    const facts = await factsFor('What share of income went to housing?');
+    expect(facts).toContain('100.0% of spending, share of income unavailable');
+    expect(facts).not.toContain('0% of income');
   });
 
   it('distinguishes a zero share from a zero denominator when refunds cancel spending', async () => {
@@ -65,7 +67,7 @@ describe('monthly financial facts', () => {
     const { data } = (await report()).body;
     expect(data.summary).toMatchObject({ spending: 0, spendingRate: 0, savingsRate: 100 });
     expect(data.byCategory[0]).toMatchObject({ percentage: null, incomePercentage: 0 });
-    expect(data.commentary.join(' ')).toContain('share of spending unavailable, 0.0% of income');
+    expect(await factsFor('Housing?')).toContain('share of spending unavailable, 0.0% of income');
   });
 
   it('retains negative savings and shares above 100% without clamping', async () => {
@@ -73,7 +75,7 @@ describe('monthly financial facts', () => {
     const { data } = (await report()).body;
     expect(data.summary).toMatchObject({ saved: -780, savingsRate: -78, spendingRate: 178 });
     expect(data.byCategory[0].incomePercentage).toBe(178);
-    expect(data.commentary[0]).toContain('-78.0% of income');
+    expect(await factsFor('Savings?')).toContain('-78.0% of income');
   });
 
   it('uses the same personal share and spread bill across the year boundary in both views', async () => {
@@ -87,7 +89,7 @@ describe('monthly financial facts', () => {
     expect(data.summary).toMatchObject({ spending: 50, savingsRate: 99 });
     expect(data.comparison).toMatchObject({ spending: 50, spendingChange: 0, incomeChange: 25 });
     expect(data.dailySpending).toEqual([{ date: '2026-01-01', total: 50 }]);
-    expect((await ask('Tell me about housing')).body.data.answer).toContain('100.0% of spending, 1.0% of income');
+    expect(await factsFor('Tell me about housing')).toContain('100.0% of spending, 1.0% of income');
   });
 
   it('keeps an allocated charge in the breakdown when no new payment was made this month', async () => {
@@ -97,18 +99,7 @@ describe('monthly financial facts', () => {
     expect(data.topMerchants[0]).toMatchObject({ total: 60, percentage: 100, incomePercentage: null });
   });
 
-  it('uses the correct category beyond the displayed top ten even if the model is offline', async () => {
-    vi.mocked(llm.isEnabled).mockReturnValue(false);
-    db.insert(transactions).values([
-      salary, ...Array.from({ length: 10 }, (_, n) => ({ ...other, category: `Item ${n}`, amount: -100 })),
-      { ...rent, amount: -12.75 },
-    ]).run();
-    const res = await ask('Housing?');
-    expect(res.body.data.answer).toContain('Housing accounted for CHF 12.75');
-    expect(llm.chat).not.toHaveBeenCalled();
-  });
-
-  it('bounds history before asking for a selection', async () => {
+  it('bounds history before asking the model', async () => {
     const history = Array.from({ length: 6 }, () => ({ role: 'user', content: 'Savings?' }));
     const send = () => request(app).post(`${path}/chat`).send({ question: 'Housing?', history });
     await send().expect(200);

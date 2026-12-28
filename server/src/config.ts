@@ -1,5 +1,6 @@
 /**
- * Single source of truth for environment configuration.
+ * Single source of truth for configuration: the environment, plus the API keys stored by
+ * Settings (utils/key-store.ts) where the environment leaves them blank.
  *
  * Every variable the server and CLI scripts read is declared here
  * with its type, default and meaning. Values are parsed lazily on each `config()` call
@@ -10,6 +11,7 @@
  * again before opening a listener and refuses to start on invalid settings.
  */
 import { z } from 'zod';
+import { storedKeys } from './utils/key-store.js';
 
 const bool = z
   .enum(['true', 'false', '1', '0', ''])
@@ -45,17 +47,30 @@ const schema = z.object({
   OPENAI_COMPATIBLE_API_KEY: optionalString,
   OPENAI_COMPATIBLE_ALLOW_REMOTE: bool,
 
-  /** Turns on the portfolio committee. Rating a holding sends its details to Anthropic and is billed to this key. */
+  // ── ChatGPT plan, through the Codex CLI ─────────────────────────────────
+  /** chatgpt sends budget AI prompts to OpenAI instead of the model servers above. */
+  BUDGET_AI_PROVIDER: z.enum(['chatgpt', '']).default(''),
+  /** These two can also be chosen in Settings; read them through ai-settings.service.ts. */
+  COMMITTEE_PROVIDER: z.enum(['anthropic', 'chatgpt', '']).default(''),
+  CHATGPT_MODEL: optionalString,
+  CODEX_PATH: z.string().trim().min(1).default('codex'),
+
+  /** Turns on the committee with Anthropic. Rating a holding sends its details there and is billed to this key. */
   ANTHROPIC_API_KEY: optionalString,
   COMMITTEE_MODEL: z.string().trim().min(1).default('claude-opus-5-6'),
 
   // ── Market / account data ───────────────────────────────────────────────
   FINNHUB_API_KEY: optionalString,
   ZERION_API_KEY: optionalString,
+  KRAKEN_API_KEY: optionalString,
+  KRAKEN_API_SECRET: optionalString,
   SAXO_APP_KEY: optionalString,
   SAXO_APP_SECRET: optionalString,
   SAXO_ENVIRONMENT: z.enum(['live', 'sim']).default('live'),
   SAXO_REDIRECT_URI: optionalString,
+  /** Both turn on the Interactive Brokers sync. The token only reads reports. */
+  IBKR_FLEX_TOKEN: optionalString,
+  IBKR_FLEX_QUERY_ID: optionalString,
 
   // ── Personal identifiers (real values only in .env) ─────────────────────
   /** Comma-separated case-insensitive regex sources for self-transfer detection. */
@@ -66,14 +81,16 @@ const schema = z.object({
 
 export type Config = z.infer<typeof schema>;
 
-/** Parsed view of the current environment. Invalid values fall back to defaults; see configProblems. */
+/** Parsed view of the current settings. Invalid values fall back to defaults; see configProblems. */
 export function config(): Config {
-  const parsed = schema.safeParse(process.env);
+  // Copying all of process.env is slow, and this runs several times per request.
+  const env = Object.fromEntries(Object.keys(schema.shape).map((k) => [k, process.env[k]]));
+  const source = { ...env, ...storedKeys() };
+  const parsed = schema.safeParse(source);
   if (parsed.success) return parsed.data;
   // Drop only the invalid keys so one bad value doesn't take down unrelated features.
   const bad = new Set(parsed.error.issues.map((i) => String(i.path[0])));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !bad.has(k)));
-  return schema.parse(env);
+  return schema.parse(Object.fromEntries(Object.entries(source).filter(([k]) => !bad.has(k))));
 }
 
 /** Problems with the current environment, as human-readable lines. Empty = OK. */
@@ -92,13 +109,20 @@ export function configProblems(): string[] {
   return problems;
 }
 
-/** Do not rely on a request's Host header to limit access to the local machine. */
+/**
+ * True when other machines can reach the server without a password.
+ * Do not rely on a request's Host header to limit access to the local machine.
+ */
+export function openToNetwork(c: Config): boolean {
+  const loopback = ['127.0.0.1', '::1', 'localhost'].includes(c.HOST.toLowerCase());
+  return !loopback && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD);
+}
+
 export function serverConfig(): Config {
   // load-env already printed the individual configuration problems.
   if (configProblems().length) throw new Error('Invalid server configuration');
   const c = config();
-  const loopback = ['127.0.0.1', '::1', 'localhost'].includes(c.HOST.toLowerCase());
-  if (!loopback && !c.AUTH_DISABLED && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD)) {
+  if (openToNetwork(c) && !c.AUTH_DISABLED) {
     throw new Error('Set AUTH_USERNAME and AUTH_PASSWORD before listening outside loopback');
   }
   return c;

@@ -66,7 +66,8 @@ export async function chatWithReport(
 ): Promise<string> {
   const { data } = await api.post(
     `/reports/${year}/${month}/chat`,
-    { question, history: history.slice(-6) },
+    // The server's limits. A long answer must not block the next question.
+    { question, history: history.slice(-6).map((m) => ({ ...m, content: m.content.slice(0, 4096) })) },
     { timeout: AI_TIMEOUT_MS },
   );
   return data.data.answer;

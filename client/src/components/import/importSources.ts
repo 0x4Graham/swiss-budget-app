@@ -57,6 +57,22 @@ export const IMPORT_SOURCES: ImportSource[] = [
     icon: 'J',
   },
   {
+    id: 'ubs',
+    label: 'UBS CSV',
+    description: 'Account statement from UBS e-banking — not credit card statements',
+    format: '.csv',
+    color: '#b91c1c',
+    icon: 'U',
+  },
+  {
+    id: 'postfinance',
+    label: 'PostFinance CSV',
+    description: 'Account statement from e-finance, 2024 or later — not credit card statements',
+    format: '.csv',
+    color: '#ca8a04',
+    icon: 'P',
+  },
+  {
     id: 'plasma-one',
     label: 'Plasma One CSV',
     description: 'Export from Plasma One — card spend, cashback and on-chain top-ups',

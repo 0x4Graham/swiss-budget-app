@@ -106,6 +106,49 @@ describe('errors', () => {
   });
 });
 
+describe('UBS and PostFinance imports', () => {
+  const ubs = (currency: string, date: string, balance: string) => Buffer.from([
+    'IBAN:;CH93 0076 2011 6238 5295 7;',
+    '',
+    'Trade date;Trade time;Booking date;Value date;Currency;Debit;Credit;Individual amount;Balance;Transaction no.;Description1;Description2;Description3;Footnotes;',
+    `${date};10:00:00;${date};${date};${currency};-20.00;;;${balance};T1;"Test Store;Teststrasse 1; 8000 Zürich; CH";Debit card payment;;;`,
+  ].join('\n'));
+  const send = (source: string, file: Buffer) =>
+    request(app).post(`/api/import/${source}`).attach('file', file, 'statement.csv');
+
+  it('updates the balance, skips repeats and keeps a EUR statement off the CHF balance', async () => {
+    const chf = await send('ubs', ubs('CHF', '2026-03-10', '1000.00')).expect(200);
+    expect(chf.body.data).toMatchObject({ imported: 1, balanceUpdated: { date: '2026-03-10', balance: 1000 } });
+    // Same booking in a different file
+    const again = await send('ubs', Buffer.concat([ubs('CHF', '2026-03-10', '1000.00'), Buffer.from('\n')])).expect(200);
+    expect(again.body.data).toMatchObject({ imported: 0, duplicates: 1 });
+
+    const eur = await send('ubs', ubs('EUR', '2026-03-11', '55.00')).expect(200);
+    expect(eur.body.data.balanceUpdated).toBeUndefined();
+    expect(db.select().from(schema.accounts).all()).toEqual([
+      expect.objectContaining({ name: 'UBS CHF', currency: 'CHF', currentBalance: 1000 }),
+    ]);
+  });
+
+  it('reads a Latin-1 PostFinance file', async () => {
+    const csv = 'W\u00e4hrung:;CHF\n\nDatum;Bewegungstyp;Avisierungstext;Gutschrift in CHF;Lastschrift in CHF;Label;Kategorie\n15.12.2025;Buchung;B\u00e4ckerei Muster;;-12.5;;\n';
+    await send('postfinance', Buffer.from(csv, 'latin1')).expect(200);
+    expect(db.select().from(schema.transactions).all()).toEqual([
+      expect.objectContaining({ description: 'B\u00e4ckerei Muster', amount: -12.5, currency: 'CHF', source: 'postfinance' }),
+    ]);
+    expect(db.select().from(schema.accounts).get()?.name).toBe('PostFinance CHF');
+  });
+
+  it('refuses another file without creating an account', async () => {
+    for (const source of ['ubs', 'postfinance']) {
+      const res = await send(source, Buffer.from('Date;Amount\n2026-01-01;5\n')).expect(422);
+      expect(res.body.error.message).toContain('Credit card statements');
+    }
+    expect(db.select().from(schema.accounts).all()).toEqual([]);
+    expect(db.select().from(schema.importBatches).all()).toEqual([]);
+  });
+});
+
 describe('statement privacy', () => {
   it('keeps joint statement amounts and booking text in the response only', async () => {
     const csv = [
@@ -201,13 +244,7 @@ describe('OpenAI-compatible models', () => {
 
   it('supports history without model discovery and keeps credentials server-side', async () => {
     const get = vi.spyOn(axios, 'get').mockRejectedValue(new Error('Model listing unavailable'));
-    const post = vi.spyOn(axios, 'post').mockResolvedValue(completion('{"picks":[1]}'));
-    const row = { source: 'zkb', currency: 'CHF', date: '2026-06-02' };
-    db.insert(schema.transactions).values([
-      { ...row, description: 'Salary', amount: 5000, transactionType: 'income' },
-      { ...row, description: 'Rent', category: 'Housing', amount: -1780, transactionType: 'spending' },
-      { ...row, description: 'Other', amount: -1720, transactionType: 'spending' },
-    ]).run();
+    const post = vi.spyOn(axios, 'post').mockResolvedValue(completion('30%'));
     const settings = await request(app).get('/api/settings').expect(200);
     expect(settings.body.data.features).toMatchObject({
       aiProvider: 'openai-compatible', aiModel: 'test-chat', aiEnabled: true,
@@ -219,27 +256,29 @@ describe('OpenAI-compatible models', () => {
     const history = [{ role: 'user', content: 'Spending?' }, { role: 'assistant', content: 'CHF 3,500' }];
     const question = 'What percentage was left?';
     const res = await request(app).post('/api/reports/2026/6/chat').send({ history, question }).expect(200);
-    expect(res.body.data.answer).toContain('30.0% of income');
-    expect(res.body.data.answer).toContain('70.0% of income');
+    expect(res.body.data.answer).toBe('30%');
     expect(get).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith('/chat/completions', expect.objectContaining({
       messages: [
-        { role: 'system', content: expect.stringContaining('50.9% of spending, 35.6% of income') },
+        { role: 'system', content: expect.stringContaining('Savings rate') },
         ...history,
         { role: 'user', content: question },
       ],
       max_completion_tokens: 512,
-      response_format: expect.objectContaining({ type: 'json_schema' }),
     }), expect.anything());
   });
 
-  it('discards unverified financial prose even when it resembles complete commentary', async () => {
-    const text = '30% of your income went to housing.\n2.5% went to transport.\nYour savings grew this month.';
-    vi.spyOn(axios, 'post').mockResolvedValue(completion(text));
+  it('keeps leading numbers in commentary while stripping list markers', async () => {
+    const lines = [
+      '30% of your income went to housing.',
+      '2.5% of your income went to transport.',
+      '3 purchases account for most of your spending.',
+      'Your savings grew this month.',
+    ];
+    const content = [lines[0], lines[1], `1) ${lines[2]}`, `- ${lines[3]}`].join('\n');
+    vi.spyOn(axios, 'post').mockResolvedValue(completion(content));
     const res = await request(app).get('/api/reports/2026/6').expect(200);
-    expect(res.body.data.commentary.join(' ')).toContain('savings rate unavailable');
-    expect(res.text).not.toContain('housing');
-    expect(res.text).not.toContain('transport');
+    expect(res.body.data.commentary).toEqual(lines);
   });
 
   it('retries after a failed health assessment and caches the model result', async () => {
