@@ -81,4 +81,4 @@ export interface Account {
 }
 
 export type TransactionType = 'spending' | 'income' | 'transfer' | 'investment' | 'fee';
-export type Source = 'yuh' | 'revolut' | 'swisscard' | 'zkb' | 'ikb';
+export type Source = 'yuh' | 'revolut' | 'swisscard' | 'zkb' | 'ikb' | 'ubs' | 'postfinance';
