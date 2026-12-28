@@ -167,6 +167,13 @@ Finnhub, and stores it if its price is within 20% of the broker's. It also runs 
 page with old prices. Holdings without a match keep the **Map** badge, where you can enter a ticker yourself. They are
 looked up again after a day, or when the broker's price changes.
 
+## Monthly report figures
+
+The server calculates amounts, comparisons and both category shares (of spending and of income).
+A dash indicates a missing or non-positive denominator. For commentary and report chat, the model writes
+the text from these figures, each labelled with what it is a share of. It can still make mistakes, so check
+important numbers against the report's tables. Without a model, the commentary uses built-in rules.
+
 ## Portfolio committee
 
 Four AI roles rate a holding: Quality and value, Growth, Skeptic, and Portfolio risk. A fifth, the Chair, reads their
