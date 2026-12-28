@@ -31,6 +31,7 @@ check them against your statements. Nothing here is financial or tax advice.
 | VIAC | portfolio PDF |
 | Saxo | portfolio PDF, or the read-only OpenAPI |
 | Interactive Brokers | read-only [Flex Web Service](#interactive-brokers) |
+| Kraken | balances through the read-only API |
 
 Before a portfolio PDF is imported, the app compares the rows it read with the total on the statement. If they
 differ, it shows the gap and imports nothing unless you accept it. The current Saxo report has no total that covers
@@ -106,6 +107,11 @@ Check the latest imported transactions and balances in an isolated restore befor
 - For the optional **Saxo** integration, register a read-only app in the Saxo developer portal and set the
   `SAXO_*` values. Open `/api/saxo/connect` on the hostname in `SAXO_REDIRECT_URI` and finish consent in
   the same browser within ten minutes. Starting again replaces the pending consent in that browser.
+- For optional **Kraken** balances, create an API key with only the `Funds permissions - Query` permission. Leave trading,
+  withdrawal and every other permission off, and do not share the key with another tool: Kraken can then reject requests as
+  out of sequence. Set `KRAKEN_API_KEY` and `KRAKEN_API_SECRET`, restart the server, then press
+  **Sync** on the Crypto page. Coins count as crypto and fiat as cash. If you entered your Kraken balance as a manual account
+  before, set its `currentBalance` to 0 with `PATCH /api/accounts/:id` so it is not counted twice.
 
 ## Interactive Brokers
 
@@ -192,7 +198,7 @@ that provider and requires both fields. The app never retries a failed request w
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
   back up `server/data/` accordingly.
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
-  (receives your wallet addresses), Saxo and Interactive Brokers. Bitcoin balances and prices come from blockchain.info, which receives the
+  (receives your wallet addresses), Kraken, Saxo and Interactive Brokers. Bitcoin balances and prices come from blockchain.info, which receives the
   addresses derived from your key and can link them to each other, but never receives the key.
 - With [budget AI](#budget-ai) enabled, categorisation and chat can send transaction details and questions
   to the model. Dashboard insights use balances. **Each monthly report fetch**, including archiving,
@@ -209,6 +215,8 @@ that provider and requires both fields. The app never retries a failed request w
 - A broker PDF that lists nothing at all, not even cash, does not clear the old positions. One that lists only cash does.
 - A Bitcoin sync stops after at least 20 unused addresses in a row, like most wallets. It checks at most 1,000 receiving
   and 1,000 change addresses per address type and fails if that is not enough.
+- Kraken balances without a CHF, USD or EUR price on Kraken, and tokenized assets (`.T`), show as unpriced and are
+  left out of the totals. Kraken Futures balances and the profit or loss of open margin positions are not included.
 - Only Swisscard bills are recognised as credit card payments. Bills of other cards count as spending.
 
 ## Development
@@ -226,7 +234,7 @@ server/src/
   config.ts        every environment variable, typed
   parsers/         one statement importer per bank or broker
   services/        the calculations
-  external/        clients for Saxo, Interactive Brokers, Zerion, blockchain.info, Yahoo, Finnhub, Anthropic and exchange rates
+  external/        clients for Saxo, Interactive Brokers, Zerion, Kraken, blockchain.info, Yahoo, Finnhub, Anthropic and exchange rates
   db/              Drizzle schema (migrations are in server/drizzle/)
 server/committee/  the committee's roles and their weights
 ```
