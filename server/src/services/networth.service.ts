@@ -5,6 +5,7 @@ import { ANNUAL_LIMIT } from './pillar3a.service.js';
 import { convertToChf } from './fx.service.js';
 import { getHoldings, inferHoldingSource } from './investment.service.js';
 import { currentHoldings } from './current-holdings.js';
+import { getKraken, sumBalances } from './kraken.service.js';
 import { today } from '../utils/date.js';
 import { logger } from '../utils/logger.js';
 
@@ -22,6 +23,8 @@ export interface NetWorthSummary {
   totalAssets: number;
   totalLiabilities: number;
   netWorth: number;
+  /** Held on an exchange but without a price, so missing from every total above. */
+  unpricedAssets: string[];
 }
 
 export async function calculateNetWorth(): Promise<NetWorthSummary> {
@@ -49,6 +52,10 @@ export async function calculateNetWorth(): Promise<NetWorthSummary> {
     bankAccountsChf += await balanceInChf(a);
   }
 
+  // Exchange balances were valued in CHF when they were synced
+  const exchange = getKraken().balances;
+  bankAccountsChf += sumBalances(exchange, 'cash');
+
   // Credit card liability: a negative card balance is money owed; a positive one (overpaid)
   // is a credit that reduces the liability — same sign handling as the portfolio overview.
   let creditCardBalance = 0;
@@ -61,7 +68,8 @@ export async function calculateNetWorth(): Promise<NetWorthSummary> {
 
   // Crypto
   const cryptoRows = await db.select().from(schema.cryptoWallets).all();
-  const cryptoChf = cryptoRows.reduce((sum, w) => sum + (w.totalValueChf ?? 0), 0);
+  const cryptoChf = cryptoRows.reduce((sum, w) => sum + (w.totalValueChf ?? 0), 0)
+    + sumBalances(exchange, 'crypto');
 
   // Pillar 3a (exclude accounts flagged as excluded, e.g. partner's)
   const p3aRows = await db.select().from(schema.pillar3a).all();
@@ -101,6 +109,7 @@ export async function calculateNetWorth(): Promise<NetWorthSummary> {
     totalAssets,
     totalLiabilities,
     netWorth,
+    unpricedAssets: exchange.filter((b) => b.valueChf === null).map((b) => b.asset),
   };
 }
 
@@ -283,6 +292,8 @@ export interface PortfolioItem {
   asOf: string | null;
   changePercent: number | null;
   note: string | null;
+  /** No price was found: `valueChf` is 0 only to keep the item out of the totals. */
+  unpriced?: boolean;
 }
 
 export interface PortfolioOverview {
@@ -294,17 +305,19 @@ export interface PortfolioOverview {
   generatedAt: string;
 }
 
-const HOLDING_PREFIX = /^(Saxo|VIAC) /;
+const HOLDING_PREFIX = /^(Saxo|VIAC|IBKR) /;
 
 export async function getPortfolioOverview(): Promise<PortfolioOverview> {
   const asOfToday = today();
   const items: PortfolioItem[] = [];
+  const unconverted = new Set<string>();
   const toChf = async (amount: number, currency: string) => {
     if (amount === 0 || currency === 'CHF') return amount;
     try {
       return await convertToChf(amount, currency, asOfToday);
     } catch (err) {
       logger.warn({ err, currency }, 'FX unavailable — counting at face value');
+      unconverted.add(currency);
       return amount;
     }
   };
@@ -320,7 +333,7 @@ export async function getPortfolioOverview(): Promise<PortfolioOverview> {
       id: `account-${a.id}`,
       assetClass: isCard ? 'liabilities' : 'cash',
       name: a.name,
-      detail: [a.source === 'saxo' ? 'Broker cash' : null, share < 1 ? `${Math.round(share * 100)}% of joint` : null]
+      detail: [a.source === 'saxo' || a.source === 'ibkr' ? 'Broker cash' : null, share < 1 ? `${Math.round(share * 100)}% of joint` : null]
         .filter(Boolean).join(' · ') || null,
       source: a.source,
       quantity: null,
@@ -330,26 +343,31 @@ export async function getPortfolioOverview(): Promise<PortfolioOverview> {
       valueChf: chf,
       asOf: a.lastUpdated?.slice(0, 10) ?? null,
       changePercent: null,
-      note: balance == null ? 'No balance recorded' : null,
+      note: balance == null
+        ? 'No balance recorded'
+        : balance !== 0 && unconverted.has(a.currency) ? 'No exchange rate, counted at face value' : null,
     });
   }
 
   // Stocks & ETFs — latest snapshot per source, same set as the Investments page
   for (const h of await getHoldings()) {
+    const source = inferHoldingSource(h.securityName);
+    const quantityValue = h.quantity != null && h.marketPrice != null ? h.quantity * h.marketPrice : null;
     items.push({
       id: `holding-${h.id}`,
       assetClass: 'stocks',
       name: h.securityName.replace(HOLDING_PREFIX, ''),
       detail: [h.ticker, h.assetClass].filter(Boolean).join(' · ') || null,
-      source: inferHoldingSource(h.securityName),
+      source,
       quantity: h.quantity,
       price: h.marketPrice,
       currency: h.currency,
-      valueOriginal: h.quantity != null && h.marketPrice != null ? h.quantity * h.marketPrice : null,
+      // Quantity times price is wrong for IBKR options and bonds, so use the reported value.
+      valueOriginal: source === 'IBKR' ? h.valuationOriginal : quantityValue,
       valueChf: h.valuationChf ?? 0,
       asOf: h.snapshotDate,
       changePercent: h.changePercent,
-      note: null,
+      note: h.valuationChf === null ? 'No CHF value, counted as 0' : null,
     });
   }
 
@@ -395,6 +413,29 @@ export async function getPortfolioOverview(): Promise<PortfolioOverview> {
         note: null,
       });
     }
+  }
+
+  // Kraken: coins are crypto, fiat balances are cash
+  const kraken = getKraken();
+  for (const b of kraken.balances) {
+    const isCash = b.kind === 'cash';
+    const unpriced = b.valueChf === null;
+    items.push({
+      id: `exchange-${b.id}`,
+      assetClass: isCash ? 'cash' : 'crypto',
+      name: isCash ? `Kraken ${b.symbol}` : b.symbol,
+      detail: b.asset.includes('.') ? b.asset : null,
+      source: 'Kraken',
+      quantity: isCash ? null : b.quantity,
+      price: isCash ? null : b.priceChf,
+      currency: isCash ? b.symbol : 'CHF',
+      valueOriginal: isCash ? b.quantity : b.valueChf,
+      valueChf: b.valueChf ?? 0,
+      asOf: kraken.lastSynced?.slice(0, 10) ?? null,
+      changePercent: null,
+      note: unpriced ? 'No price found, so it is missing from the totals' : null,
+      unpriced,
+    });
   }
 
   // Pension (Pillar 3a) — excluded accounts (e.g. partner's) left out

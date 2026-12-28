@@ -120,6 +120,7 @@ function ApiKeysTab() {
           {[
             { label: 'Finnhub (price data)', enabled: features?.finnhubEnabled },
             { label: 'Zerion (crypto positions)', enabled: features?.zerionEnabled },
+            { label: 'Kraken (balances)', enabled: features?.krakenEnabled, status: 'Configured' },
             { label: 'Saxo (broker holdings)', enabled: saxoConnected, status: 'Connected', off: saxo?.configured ? 'Not connected' : undefined },
             {
               label: features?.aiEnabled && features.aiModel ? `${provider} · ${features.aiModel}` : `${provider} (AI)`,

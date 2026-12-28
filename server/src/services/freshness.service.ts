@@ -8,7 +8,9 @@
 import { max, sql } from 'drizzle-orm';
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
+import { getKraken } from './kraken.service.js';
 import { holdingSourceGroup } from '../utils/holding-source.js';
+import { isBitcoinKey } from './bitcoin.service.js';
 
 export type FreshnessStatus = 'ok' | 'stale' | 'missing';
 
@@ -63,6 +65,7 @@ export async function getSourceFreshness(now = new Date()): Promise<SourceFreshn
   }
   const providerHint: Record<string, [string, number, string]> = {
     saxo: ['Saxo', 7, 'Re-authorise at /api/saxo/connect, then sync.'],
+    ibkr: ['IBKR', 7, 'Sync IBKR on the Investments page.'],
     viac: ['VIAC', 45, 'Upload the latest VIAC PDF (Investments page).'],
     yuh: ['Yuh', 45, 'Upload the latest Yuh PDF (Investments page).'],
   };
@@ -71,7 +74,12 @@ export async function getSourceFreshness(now = new Date()): Promise<SourceFreshn
   }
 
   for (const w of await db.select().from(schema.cryptoWallets)) {
-    inputs.push({ group: 'Crypto', source: w.label || `${w.address.slice(0, 6)}…`, lastUpdated: w.lastSynced ?? null, expectedEveryDays: 7, hint: 'Sync wallets (Crypto page). Zerion demo tier: 300 calls/day.' });
+    inputs.push({ group: 'Crypto', source: w.label || `${w.address.slice(0, 6)}…`, lastUpdated: w.lastSynced ?? null, expectedEveryDays: 7, hint: `Sync wallets (Crypto page).${isBitcoinKey(w.address) ? '' : ' Zerion demo tier: 300 calls/day.'}` });
+  }
+
+  const kraken = getKraken();
+  if (kraken.configured || kraken.lastSynced) {
+    inputs.push({ group: 'Crypto', source: 'Kraken', lastUpdated: kraken.lastSynced, expectedEveryDays: 7, hint: 'Sync Kraken (Crypto page).' });
   }
 
   for (const p of await db.select().from(schema.pillar3a)) {

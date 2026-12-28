@@ -7,7 +7,10 @@ import { AppError } from '../middleware/error-handler.js';
 import { parseYuhCsv } from '../parsers/yuh-csv.js';
 import { parseRevolutCsv } from '../parsers/revolut-csv.js';
 import { parseSwisscardCsv } from '../parsers/swisscard-csv.js';
-import { parseZkbCsv, type ZkbParseResult } from '../parsers/zkb-csv.js';
+import { parseZkbCsv } from '../parsers/zkb-csv.js';
+import { parseUbsCsv } from '../parsers/ubs-csv.js';
+import { parsePostFinanceCsv } from '../parsers/postfinance-csv.js';
+import { decodeStatement, type ClosingBalance } from '../parsers/bank-statement.js';
 import { parseEtherfi } from '../parsers/etherfi-xlsx.js';
 import { parsePlasmaOneCsv } from '../parsers/plasma-one-csv.js';
 import { findDuplicates } from '../services/dedup.service.js';
@@ -27,7 +30,7 @@ interface MulterRequest extends Request {
   file?: Express.Multer.File;
 }
 
-type ImportSource = 'yuh' | 'yuh-joint' | 'revolut' | 'swisscard' | 'zkb' | 'zkb-joint' | 'etherfi' | 'plasma-one';
+type ImportSource = 'yuh' | 'yuh-joint' | 'revolut' | 'swisscard' | 'zkb' | 'zkb-joint' | 'etherfi' | 'plasma-one' | 'ubs' | 'postfinance';
 
 /** Household accounts funded equally by both partners; their costs count at 50%. */
 const JOINT_ACCOUNT_NAMES: Partial<Record<ImportSource, string>> = {
@@ -46,7 +49,7 @@ interface ImportNotes {
   skippedCapitalEvents?: Array<{ date: string; description: string; amount: string }>;
   /** FX fees split into their own rows (plasma-one), in USD. */
   fxFeeUsd?: number;
-  /** Account balance taken from the statement (zkb, zkb-joint). */
+  /** Account balance taken from the statement (zkb, zkb-joint, ubs). */
   balanceUpdated?: { date: string; balance: number };
   /** Statement balance not applied because a newer balance is already stored. */
   balanceSkipped?: { date: string; balance: number; storedAsOf: string };
@@ -115,7 +118,7 @@ async function handleImport(
 
     // Parse the file
     let parseResult;
-    let closingBalance: ZkbParseResult['closingBalance'];
+    let closingBalance: ClosingBalance | undefined;
     const notes: ImportNotes = {};
     try {
       if (source === 'etherfi') {
@@ -128,6 +131,19 @@ async function handleImport(
         notes.skippedCancelled = etherfi.skipped.cancelled;
         notes.cashbackUsd = etherfi.cashbackUsd;
         if (etherfi.pending > 0) notes.pendingCardRows = etherfi.pending;
+      } else if (source === 'ubs' || source === 'postfinance') {
+        const content = decodeStatement(raw);
+        if (source === 'ubs') {
+          const ubs = parseUbsCsv(content);
+          parseResult = ubs;
+          closingBalance = ubs.closingBalance;
+        } else {
+          parseResult = parsePostFinanceCsv(content);
+        }
+        // Nothing readable must not create an empty account or completed batch.
+        if (parseResult.transactions.length === 0) {
+          throw new Error(parseResult.errors[0]?.message ?? 'the statement contains no transactions');
+        }
       } else {
         const content = raw.toString('utf-8');
         switch (source) {
@@ -218,6 +234,8 @@ async function handleImport(
           // Default is the capitalised source id; override where that reads badly.
           const SOURCE_DISPLAY_NAMES: Partial<Record<ImportSource, string>> = {
             'plasma-one': 'Plasma One',
+            ubs: 'UBS',
+            postfinance: 'PostFinance',
           };
           const sourceName =
             SOURCE_DISPLAY_NAMES[source] ?? source.charAt(0).toUpperCase() + source.slice(1);
@@ -252,13 +270,20 @@ async function handleImport(
 
         // Keep the account balance current from the statement — unless a newer
         // balance (e.g. one entered by hand) is already stored.
-        if (closingBalance && accountId !== null) {
-          const [account] = tx.select().from(schema.accounts).where(eq(schema.accounts.id, accountId)).all();
+        // When the statement names its currency, only an account in that currency qualifies:
+        // a EUR statement must not overwrite the CHF balance.
+        const balanceCurrency = closingBalance?.currency;
+        const balanceAccountId =
+          balanceCurrency && accounts.length > 0
+            ? accounts.find((a) => a.currency === balanceCurrency)?.id ?? null
+            : accountId;
+        if (closingBalance && balanceAccountId !== null) {
+          const [account] = tx.select().from(schema.accounts).where(eq(schema.accounts.id, balanceAccountId)).all();
           const storedAsOf = account?.lastUpdated?.slice(0, 10) ?? '';
           if (closingBalance.date >= storedAsOf) {
             tx.update(schema.accounts)
               .set({ currentBalance: closingBalance.balance, lastUpdated: `${closingBalance.date}T23:59:59.000Z` })
-              .where(eq(schema.accounts.id, accountId))
+              .where(eq(schema.accounts.id, balanceAccountId))
               .run();
             notes.balanceUpdated = closingBalance;
           } else {
@@ -382,6 +407,22 @@ router.post('/etherfi', upload.single('file'), async (req, res, next) => {
 router.post('/zkb', upload.single('file'), async (req, res, next) => {
   try {
     await handleImport(req as MulterRequest, res, next, 'zkb');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/ubs', upload.single('file'), async (req, res, next) => {
+  try {
+    await handleImport(req as MulterRequest, res, next, 'ubs');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/postfinance', upload.single('file'), async (req, res, next) => {
+  try {
+    await handleImport(req as MulterRequest, res, next, 'postfinance');
   } catch (err) {
     next(err);
   }

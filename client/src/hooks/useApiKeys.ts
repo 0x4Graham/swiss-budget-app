@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchApiKeys } from '@/api/settings';
 
 /** Queries that show whether a service is configured. */
-const AFFECTED = ['api-keys', 'settings', 'saxo', 'committee', 'crypto'];
+const AFFECTED = ['api-keys', 'settings', 'saxo', 'committee', 'crypto', 'ibkr'];
 
 export function useApiKeys() {
   // A server restart locks encrypted keys while the page stays open.

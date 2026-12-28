@@ -25,6 +25,10 @@ export const API_KEYS = {
   ZERION_API_KEY: { label: 'Zerion', note: 'Crypto wallets. Zerion receives your wallet addresses.' },
   ANTHROPIC_API_KEY: { label: 'Anthropic', note: 'Portfolio committee. Ratings send holding details to Anthropic and are billed to this key.' },
   OPENAI_COMPATIBLE_API_KEY: { label: 'OpenAI-compatible model', note: 'Budget AI, only if your model server asks for a key.' },
+  KRAKEN_API_KEY: { label: 'Kraken API key', note: 'Kraken balances. Give the key only the "Funds permissions - Query" permission.' },
+  KRAKEN_API_SECRET: { label: 'Kraken API secret', note: 'Also called the private key. Kraken needs both.' },
+  IBKR_FLEX_TOKEN: { label: 'Interactive Brokers Flex token', note: 'Positions and cash. Also needs the query ID.' },
+  IBKR_FLEX_QUERY_ID: { label: 'Interactive Brokers Flex query ID', note: 'The ID of your Activity Flex Query.' },
   SAXO_APP_KEY: { label: 'Saxo app key', note: 'Changing it disconnects Saxo, and you need to connect again.' },
   SAXO_APP_SECRET: { label: 'Saxo app secret', note: 'Changing it disconnects Saxo, and you need to connect again.' },
 } satisfies Partial<Record<keyof Config, { label: string; note: string }>>;

@@ -92,6 +92,21 @@ describe('changing keys', () => {
     get.mockRestore();
   });
 
+  it('turns Kraken and Interactive Brokers on once both of their values are saved', async () => {
+    const configured = async (path: string) => (await send('get', path)).body.data.configured;
+    for (const [path, first, second] of [
+      ['/api/crypto/kraken', 'KRAKEN_API_KEY', 'KRAKEN_API_SECRET'],
+      ['/api/ibkr/status', 'IBKR_FLEX_TOKEN', 'IBKR_FLEX_QUERY_ID'],
+    ]) {
+      await put(first, SENTINEL);
+      expect(await configured(path)).toBe(false);
+      await put(second, SENTINEL);
+      expect(await configured(path)).toBe(true);
+      await remove(first);
+      expect(await configured(path)).toBe(false);
+    }
+  });
+
   it('reaches separately started scripts', async () => {
     const saxoStatus = () => execFileSync(process.execPath, ['--import', 'tsx', 'src/scripts/saxo-sync.ts', '--status'], {
       env: { ...process.env, SAXO_APP_KEY: '', SAXO_APP_SECRET: '' }, encoding: 'utf8', timeout: 10_000,

@@ -6,6 +6,7 @@ import * as llm from '../services/llm.service.js';
 import { annualLimitFor } from '../services/pillar3a.service.js';
 import { apiKeyStatus, changeProtection, removeApiKey, setApiKey } from '../services/api-keys.service.js';
 import { config } from '../config.js';
+import { isKrakenConfigured } from '../external/kraken.client.js';
 
 const router = Router();
 
@@ -22,6 +23,7 @@ router.get('/', async (_req, res) => {
       baseCurrency: 'CHF',
       features: {
         zerionEnabled: !!c.ZERION_API_KEY,
+        krakenEnabled: isKrakenConfigured(),
         finnhubEnabled: !!c.FINNHUB_API_KEY,
         ...model,
         aiModelListed,
