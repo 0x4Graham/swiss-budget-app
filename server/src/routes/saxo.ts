@@ -21,6 +21,17 @@ import { config } from '../config.js';
 
 const router = Router();
 
+// The original tab must wait for the callback's portfolio write before reloading holdings.
+let syncInFlight: ReturnType<typeof syncSaxoPortfolio> | null = null;
+let exchanging = false;
+function syncPortfolio() {
+  if (exchanging) throw new AppError('SAXO_AUTH_BUSY', 'Saxo sign-in is in progress. Try again shortly.', 409);
+  syncInFlight ??= syncSaxoPortfolio().finally(() => {
+    syncInFlight = null;
+  });
+  return syncInFlight;
+}
+
 /**
  * Pending OAuth `state` values. In-memory is the right scope: the value is
  * single-use, only valid across one browser round-trip, and a server restart
@@ -51,10 +62,10 @@ function consumeState(state: string, cookies: string | undefined): boolean {
   return true;
 }
 
-/** Names Saxo's status but never its response body, which the log keeps. */
+/** Report the HTTP status without echoing the provider response. */
 function exchangeFailedMessage(err: unknown): string {
   const status = err instanceof SaxoTokenError ? err.status : null;
-  if (status === null) return 'Could not connect to Saxo. Start again at /api/saxo/connect';
+  if (status === null || status === 200) return 'Could not connect to Saxo. Start again at /api/saxo/connect';
   // Saxo answers a wrong key or secret and an unusable code with the same 401 page.
   const hint = status < 500 ? ' Check SAXO_APP_KEY and SAXO_APP_SECRET, then start' : ' Start';
   return `Saxo answered the sign-in with HTTP ${status}.${hint} again at /api/saxo/connect`;
@@ -68,7 +79,8 @@ function htmlText(value: unknown): string {
 /** Where the integration stands — safe to call before anything is configured. */
 router.get('/status', async (_req, res, next) => {
   try {
-    res.json({ success: true, data: await saxoClient.getStatus() });
+    const status = await saxoClient.getStatus();
+    res.json({ success: true, data: { ...status, syncing: exchanging || syncInFlight !== null } });
   } catch (err) {
     next(err);
   }
@@ -108,17 +120,21 @@ router.get('/callback', async (req, res, next) => {
     if (typeof code !== 'string' || !code) {
       throw new AppError('SAXO_AUTH_INVALID', 'Missing code in the Saxo callback', 400);
     }
+    // Never switch accounts between the positions and balances requests of an active sync.
+    if (exchanging || syncInFlight) {
+      throw new AppError('SAXO_AUTH_BUSY', 'Saxo is busy. Restart sign-in after the current sync finishes.', 409);
+    }
+    exchanging = true;
     try {
       await saxoClient.exchangeCode(code);
     } catch (err) {
       logger.warn({ err }, 'Saxo code exchange failed');
       throw new AppError('SAXO_AUTH_FAILED', exchangeFailedMessage(err), 502);
+    } finally {
+      exchanging = false;
     }
 
-    // Saxo tokens expire within the hour, so this browser visit *is* the sync
-    // window — running it now means one click refreshes holdings, instead of
-    // connecting and then racing to trigger a sync before the token dies.
-    // Simulation is excluded: its positions are not the user's.
+    // Import live holdings immediately on sign-in. Simulation data stays out of the portfolio.
     let summary: string;
     try {
       if (config().SAXO_ENVIRONMENT === 'sim') {
@@ -129,7 +145,7 @@ router.get('/callback', async (req, res, next) => {
           `<p style="color:#a15c00">Simulation data is never written to your holdings. ` +
           `Switch <code>SAXO_ENVIRONMENT</code> to <code>live</code> to sync for real.</p>`;
       } else {
-        const r = await syncSaxoPortfolio();
+        const r = await syncPortfolio();
         summary =
           `<p>Synced <strong>${htmlText(r.positions)} position(s)</strong>` +
           (r.totalValueChf !== null ? ` worth ${Math.round(r.totalValueChf).toLocaleString('en-CH')} CHF` : '') +
@@ -150,8 +166,9 @@ router.get('/callback', async (req, res, next) => {
        <body style="font-family:-apple-system,system-ui,sans-serif;max-width:34rem;margin:4rem auto;line-height:1.5">
          <h1>Saxo connected</h1>
          ${summary}
-         <p style="color:#666">Saxo tokens expire about an hour after issue, so scheduled runs will skip
-            Saxo and use stored holdings. Come back to this page whenever you want fresh positions.</p>
+         <p>The server renews your session automatically while it is running.
+            If the session expires or Saxo ends it, sign in again.</p>
+         <p>You can close this tab and return to the app.</p>
        </body>`
     );
   } catch (err) {
@@ -175,7 +192,7 @@ router.get('/verify', async (_req, res, next) => {
 /** Pull positions and balances now. Refused against the simulation environment. */
 router.post('/sync', async (_req, res, next) => {
   try {
-    const result = await syncSaxoPortfolio();
+    const result = await syncPortfolio();
     res.json({ success: true, data: result });
   } catch (err) {
     if (err instanceof SaxoSimWriteError) {

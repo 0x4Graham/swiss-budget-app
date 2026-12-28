@@ -15,9 +15,8 @@
  * present from past PDF imports. Cached in `saxo_instruments`, so the lookups
  * happen once rather than every sync.
  *
- * A position whose UIC never resolves to an ISIN is still imported, keyed by
- * its Saxo symbol. It just won't join `isin_ticker_map` until the mapping is
- * filled in, which the sync reports rather than hides.
+ * Keep each listing's symbol alongside the position. It lets the price
+ * service request a quote from the same exchange even without an ISIN.
  */
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
@@ -68,10 +67,9 @@ interface SaxoNetPosition {
     Amount?: number;
     AccountId?: string;
     Currency?: string;
-    OpenPrice?: number;
-    OpenPriceIncludingCosts?: number;
   };
   NetPositionView?: {
+    AverageOpenPrice?: number;
     CurrentPrice?: number;
     MarketValue?: number;
     MarketValueInBaseCurrency?: number;
@@ -221,8 +219,9 @@ export async function syncSaxoPortfolio(): Promise<SaxoSyncResult> {
     const isin = uic !== undefined ? (isinByUic.get(uic) ?? null) : null;
     if (!isin) unmapped.push(symbol);
 
-    const currency = display.Currency ?? base.Currency ?? 'USD';
-    const marketPrice = view.CurrentPrice ?? null;
+    const listingCurrency = display.Currency ?? base.Currency;
+    const currency = listingCurrency ?? 'USD';
+    const marketPrice = Number.isFinite(view.CurrentPrice) ? view.CurrentPrice : null;
     const marketValue = view.MarketValue ?? null;
 
     // Saxo reports a base-currency figure, but the account base currency is not
@@ -240,10 +239,14 @@ export async function syncSaxoPortfolio(): Promise<SaxoSyncResult> {
     rows.push({
       securityName: `${SAXO_PREFIX}${display.Description ?? symbol}`,
       isin,
+      // Only a reported currency can validate a third-party quote. The longest
+      // supported listing has 17 ticker characters plus a colon and four-letter MIC.
+      saxoSymbol: listingCurrency && typeof display.Symbol === 'string' && display.Symbol.length <= 22
+        ? display.Symbol : null,
       assetClass: base.AssetType ?? null,
       currency,
       quantity,
-      averagePrice: base.OpenPrice ?? null,
+      averagePrice: Number.isFinite(view.AverageOpenPrice) ? view.AverageOpenPrice : null,
       marketPrice,
       valuationOriginal: marketValue,
       valuationChf,

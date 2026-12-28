@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Key,
   Download,
@@ -10,8 +10,8 @@ import {
 import { AiProvider } from '@/components/settings/AiProvider';
 import { ApiKeys } from '@/components/settings/ApiKeys';
 import { PageLayout } from '@/components/layout/PageLayout';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchSettings, fetchFxRates, fetchSaxoStatus } from '@/api/settings';
+import { useQuery } from '@tanstack/react-query';
+import { fetchSettings, fetchFxRates } from '@/api/settings';
 import { formatCurrency } from '@/utils/formatCurrency';
 import { formatDate } from '@/utils/formatDate';
 import { api } from '@/api/client';
@@ -21,7 +21,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { toLocalIsoDate } from '@/utils/formatDate';
-import { isSaxoConnected, saxoStatusPollInterval } from '@/utils/saxoConnect';
+import { useSaxo } from '@/hooks/useSaxo';
+import { useRefreshPrices } from '@/hooks/useInvestments';
+import { SaxoAction, SaxoFeedback } from '@/components/investments/SaxoAction';
 
 // ---- Accounts Tab ----
 interface BankAccount {
@@ -97,20 +99,11 @@ function ApiKeysTab() {
     queryKey: ['settings'],
     queryFn: fetchSettings,
   });
-  const queryClient = useQueryClient();
-  // Saxo's sign-in finishes on another tab, so watch for the connection instead of asking for a reload.
-  const [saxoWaitingSince, setSaxoWaitingSince] = useState<number | null>(null);
-  const { data: saxo } = useQuery({
-    queryKey: ['saxo'],
-    queryFn: fetchSaxoStatus,
-    refetchInterval: (query) => saxoStatusPollInterval(query.state.data, saxoWaitingSince, Date.now()),
-    refetchIntervalInBackground: true,
-  });
-  const saxoConnected = isSaxoConnected(saxo);
-  useEffect(() => {
-    // The sign-in also synced holdings and balances. Polling stops by itself once connected.
-    if (saxoWaitingSince !== null && saxoConnected) void queryClient.invalidateQueries();
-  }, [saxoConnected, saxoWaitingSince, queryClient]);
+  const { mutate: refreshPrices } = useRefreshPrices();
+  const saxo = useSaxo(refreshPrices);
+  const saxoOff = saxo.statusError ? 'Unavailable' : !saxo.status ? 'Checking…'
+    : saxo.keysLocked ? 'Keys locked' : !saxo.status.configured ? 'Not configured'
+    : saxo.status.refreshTokenExpired ? 'Session expired' : 'Not connected';
   const features = settings?.features;
   const chatGpt = features?.aiProvider === 'chatgpt';
   const provider = chatGpt ? 'ChatGPT plan' : features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
@@ -123,7 +116,7 @@ function ApiKeysTab() {
             { label: 'Finnhub (price data)', enabled: features?.finnhubEnabled },
             { label: 'Zerion (crypto positions)', enabled: features?.zerionEnabled },
             { label: 'Kraken (balances)', enabled: features?.krakenEnabled, status: 'Configured' },
-            { label: 'Saxo (broker holdings)', enabled: saxoConnected, status: 'Connected', off: saxo?.configured ? 'Not connected' : undefined },
+            { label: 'Saxo (broker holdings)', enabled: saxo.connected, status: saxo.live ? 'Connected' : 'Simulation', off: saxoOff },
             {
               label: features?.aiEnabled && features.aiModel ? `${provider} · ${features.aiModel}` : `${provider} (AI)`,
               enabled: chatGpt ? features?.aiModelListed : features?.aiEnabled,
@@ -150,20 +143,10 @@ function ApiKeysTab() {
             </div>
           ))}
         </div>
-        {saxo?.connectUrl && !saxoConnected && (
-          <p className="mt-2 text-xs text-stone-500">
-            <a
-              href={saxo.connectUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline"
-              onClick={() => setSaxoWaitingSince(Date.now())}
-            >
-              Connect to Saxo
-            </a>{' '}
-            to give the app read access. This page updates once you have signed in.
-          </p>
-        )}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <SaxoAction saxo={saxo} />
+          <SaxoFeedback saxo={saxo} />
+        </div>
       </div>
 
       <ApiKeys />

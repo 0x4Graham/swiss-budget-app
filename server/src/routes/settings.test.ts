@@ -242,7 +242,8 @@ describe('encryption', () => {
 
 describe('Saxo credentials', () => {
   const connect = () => db.insert(schema.saxoTokens).values({
-    id: 1, accessToken: 'old', refreshToken: 'old', accessTokenExpiresAt: '2020-01-01T00:00:00Z', environment: 'live', updatedAt: '2020-01-01',
+    id: 1, accessToken: 'old', refreshToken: 'old', refreshTokenExpiresAt: '2099-01-01T00:00:00Z',
+    accessTokenExpiresAt: '2020-01-01T00:00:00Z', environment: 'live', updatedAt: '2020-01-01',
   }).run();
   const tokens = () => db.select().from(schema.saxoTokens).all();
 
@@ -304,7 +305,10 @@ describe('Saxo credentials', () => {
     }));
     const res = await send('get', '/api/saxo/verify');
     expect(res.status).toBe(409);
-    expect(res.body.error.message).toContain('[REDACTED]');
-    expect((await send('get', '/api/saxo/status')).body.data.lastError).toContain('[REDACTED]');
+    expect(res.body.error.message).toContain('Reconnect');
+    const status = (await send('get', '/api/saxo/status')).body.data;
+    expect(status.lastError).toContain('Reconnect');
+    expect(status.refreshTokenExpired).toBe(true);
+    expect(saxoPost).toHaveBeenCalledOnce();
   });
 });

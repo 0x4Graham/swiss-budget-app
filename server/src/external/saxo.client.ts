@@ -12,8 +12,8 @@
  * The critical detail is that **Saxo rotates refresh tokens**: every refresh
  * returns a new one and invalidates the previous. Two processes refreshing at
  * once therefore invalidate each other and force a manual re-auth. Refreshes
- * are serialised through an in-process promise and persisted immediately, and
- * the token row is pinned to id = 1 so the write is an update, not a race.
+ * share one promise in the server. An atomic update also guards the row
+ * against a CLI refresh or new browser consent while the request is in flight.
  *
  * ── Rate limits ─────────────────────────────────────────────────────────────
  * 120 requests/min per session per service group; a breach returns 429. Our
@@ -26,10 +26,10 @@ import axios, { type AxiosInstance, AxiosError } from 'axios';
 import { randomUUID } from 'crypto';
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
 import { logger } from '../utils/logger.js';
 import { config } from '../config.js';
-import { redactText } from '../utils/safe-error.js';
 
 const ENVIRONMENTS = {
   live: {
@@ -49,6 +49,9 @@ const TOKEN_ROW_ID = 1;
 
 /** Refresh this long before actual expiry, so a sync never races the boundary. */
 const EXPIRY_SKEW_MS = 60_000;
+// Reserve one check interval for a token request, leaving five seconds for local persistence.
+const CHECK_INTERVAL_MS = EXPIRY_SKEW_MS / 2;
+const TOKEN_TIMEOUT_MS = CHECK_INTERVAL_MS - 5_000;
 
 /** Minimum gap between requests. 120/min is the ceiling; this sits well under. */
 const MIN_REQUEST_INTERVAL_MS = 250;
@@ -71,12 +74,50 @@ export function loadSaxoConfig(): SaxoConfig | null {
   };
 }
 
-interface TokenResponse {
-  access_token: string;
-  expires_in: number;
-  token_type: string;
-  refresh_token: string;
-  refresh_token_expires_in: number;
+type TokenRow = typeof schema.saxoTokens.$inferSelect;
+
+// Saxo supplies both lifetimes in seconds. Bound the expiry before converting to ISO dates.
+const lifetime = z.number().int().positive().max(31_536_000);
+const credential = z.string().regex(/^[!-~]+$/);
+const tokenResponse = z.object({
+  access_token: credential,
+  expires_in: lifetime,
+  refresh_token: credential,
+  refresh_token_expires_in: lifetime,
+});
+type TokenResponse = z.infer<typeof tokenResponse>;
+
+function refreshExpired(row: TokenRow): boolean {
+  return !(Date.parse(row.refreshTokenExpiresAt ?? '') > Date.now());
+}
+
+function storedTokens() {
+  return db.select().from(schema.saxoTokens).where(eq(schema.saxoTokens.id, TOKEN_ROW_ID)).get();
+}
+
+type Session = Pick<TokenRow, 'updatedAt'> & { refreshToken: string };
+
+// A new sign-in or a key change takes precedence over any late success or failure.
+function updateSession(session: Session, values: Partial<TokenRow>): boolean {
+  const table = schema.saxoTokens;
+  try {
+    return db.update(table).set(values).where(and(
+      eq(table.id, TOKEN_ROW_ID),
+      eq(table.updatedAt, session.updatedAt),
+      eq(table.refreshToken, session.refreshToken),
+    )).run().changes === 1;
+  } catch {
+    // The database driver can include bound parameters in its error.
+    throw new Error('Could not update the Saxo session.');
+  }
+}
+
+const RECONNECT = 'Saxo session ended. Reconnect in Settings.';
+const RETRY = 'Saxo renewal failed. Retry shortly.';
+
+function endSession(session: Session) {
+  const stamp = new Date().toISOString();
+  updateSession(session, { lastError: RECONNECT, updatedAt: stamp, refreshTokenExpiresAt: stamp });
 }
 
 export class SaxoNotConnectedError extends Error {
@@ -86,27 +127,12 @@ export class SaxoNotConnectedError extends Error {
   }
 }
 
-/** Saxo answers token failures with a whole HTML page; its title is the useful part. */
-const TOKEN_ERROR_BODY_SCAN = 4096;
-const TOKEN_ERROR_DETAIL_MAX = 200;
-
-/** A failed POST to Saxo's token endpoint. */
+/** Never propagate an upstream body, request or cause. Each may contain credentials. */
 export class SaxoTokenError extends Error {
-  /** Saxo's HTTP status, or null when no response arrived. */
-  readonly status: number | null;
-
-  constructor(status: number | null, detail: string) {
-    super(`Saxo token request failed: ${status ?? 'no response'} ${detail}`);
+  constructor(readonly status: number | null) {
+    super(status === 200 ? 'Invalid Saxo token response' : `Saxo token request failed: ${status ?? 'no response'}`);
     this.name = 'SaxoTokenError';
-    this.status = status;
   }
-}
-
-function tokenErrorDetail(data: unknown): string {
-  // Redact before cutting: a secret cut in half no longer matches and would leak its first part.
-  const body = redactText(typeof data === 'string' ? data : JSON.stringify(data ?? {})).slice(0, TOKEN_ERROR_BODY_SCAN);
-  const text = (typeof data === 'string' && /<title>([^<]*)<\/title>/i.exec(body)?.[1]) || body;
-  return text.replace(/\s+/g, ' ').trim().slice(0, TOKEN_ERROR_DETAIL_MAX);
 }
 
 class SaxoClient {
@@ -160,7 +186,7 @@ class SaxoClient {
       redirect_uri: cfg.redirectUri,
     });
     const token = await this.postToken(body);
-    await this.persistTokens(token);
+    this.persistTokens(token);
     logger.info({ environment: cfg.environment }, 'Saxo connected — refresh token stored');
   }
 
@@ -171,28 +197,32 @@ class SaxoClient {
     let token: TokenResponse;
     const basic = Buffer.from(`${cfg.appKey}:${cfg.appSecret}`).toString('base64');
     try {
-      const { data } = await this.http.post<TokenResponse>(`${this.urls().auth}/token`, body, {
+      const { data } = await this.http.post<unknown>(`${this.urls().auth}/token`, body, {
+        signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+        maxRedirects: 0,
+        // A pair of bearer tokens and metadata comfortably fit in 64 KiB.
+        maxContentLength: 64 * 1024,
         headers: {
           Authorization: `Basic ${basic}`,
           'Content-Type': 'application/x-www-form-urlencoded',
         },
       });
-      token = data;
+      const parsed = tokenResponse.safeParse(data);
+      if (!parsed.success) throw new SaxoTokenError(200);
+      token = parsed.data;
     } catch (err) {
-      // Not chained as the cause: the request inside carries the app secret.
-      if (!(err instanceof AxiosError)) throw new SaxoTokenError(null, redactText(String(err)));
-      const { response } = err;
-      throw new SaxoTokenError(response?.status ?? null, response ? tokenErrorDetail(response.data) : redactText(err.message));
+      if (err instanceof SaxoTokenError) throw err;
+      throw new SaxoTokenError(err instanceof AxiosError ? err.response?.status ?? null : null);
     }
     const now = loadSaxoConfig();
-    if (now?.appKey !== cfg.appKey || now.appSecret !== cfg.appSecret) {
+    if (now?.appKey !== cfg.appKey || now.appSecret !== cfg.appSecret || now.environment !== cfg.environment) {
       // disconnect() already ran; storing these tokens would bring the old app's connection back.
       throw new Error('The Saxo app key or secret changed during the request');
     }
     return token;
   }
 
-  private async persistTokens(token: TokenResponse): Promise<void> {
+  private persistTokens(token: TokenResponse, previous?: Session): void {
     const now = Date.now();
     const row = {
       accessToken: token.access_token,
@@ -204,10 +234,17 @@ class SaxoClient {
       lastError: null,
       updatedAt: new Date(now).toISOString(),
     };
-    await db
-      .insert(schema.saxoTokens)
-      .values({ id: TOKEN_ROW_ID, ...row })
-      .onConflictDoUpdate({ target: schema.saxoTokens.id, set: row });
+    if (previous) {
+      if (!updateSession(previous, row)) throw new SaxoNotConnectedError('Saxo session changed during renewal.');
+      return;
+    }
+    const table = schema.saxoTokens;
+    try {
+      db.insert(table).values({ id: TOKEN_ROW_ID, ...row })
+        .onConflictDoUpdate({ target: table.id, set: row }).run();
+    } catch {
+      throw new SaxoNotConnectedError('Could not save Saxo session. Reconnect in Settings.');
+    }
   }
 
   /** Forget the tokens: Saxo issues them to one app, so they are useless once its key or secret changes. */
@@ -228,82 +265,86 @@ class SaxoClient {
     connectUrl: string | null;
   }> {
     const cfg = loadSaxoConfig();
-    const configured = cfg !== null;
-    const row = await db
-      .select()
-      .from(schema.saxoTokens)
-      .where(eq(schema.saxoTokens.id, TOKEN_ROW_ID))
-      .get();
-    const refreshExpiry = row?.refreshTokenExpiresAt ? Date.parse(row.refreshTokenExpiresAt) : null;
+    const stored = storedTokens();
+    const row = stored?.environment === cfg?.environment ? stored : undefined;
+    const expired = row ? refreshExpired(row) : false;
     return {
-      configured,
+      configured: cfg !== null,
       connected: Boolean(row?.refreshToken),
-      environment: row?.environment ?? (configured ? this.config().environment : null),
+      environment: cfg?.environment ?? null,
       accessTokenExpiresAt: row?.accessTokenExpiresAt ?? null,
       refreshTokenExpiresAt: row?.refreshTokenExpiresAt ?? null,
-      refreshTokenExpired: refreshExpiry !== null && refreshExpiry <= Date.now(),
+      refreshTokenExpired: expired,
       lastRefreshedAt: row?.lastRefreshedAt ?? null,
-      lastError: row?.lastError ?? null,
+      lastError: row?.lastError ? (expired ? RECONNECT : RETRY) : null,
       connectUrl: cfg && URL.canParse('connect', cfg.redirectUri) ? new URL('connect', cfg.redirectUri).href : null,
     };
   }
 
-  /**
-   * A usable access token, refreshing if needed. Concurrent callers share one
-   * in-flight refresh — issuing two would rotate the token twice and orphan
-   * whichever result landed first.
-   */
-  private async accessToken(): Promise<string> {
-    const row = await db
-      .select()
-      .from(schema.saxoTokens)
-      .where(eq(schema.saxoTokens.id, TOKEN_ROW_ID))
-      .get();
+  /** The server owns this timer. CLI tools and imports must never start another one. */
+  startAutoRefresh(): () => void {
+    const check = async () => {
+      try {
+        const row = storedTokens();
+        if (!row?.refreshToken || refreshExpired(row) || row.environment !== loadSaxoConfig()?.environment) return;
+        await this.accessToken(row);
+      } catch {
+        // A rejected grant is marked expired. Transient errors retry only within the grant's lifetime.
+        logger.warn('Saxo session renewal failed. Check the connection in Settings.');
+      }
+    };
+    void check();
+    const timer = setInterval(check, CHECK_INTERVAL_MS);
+    timer.unref();
+    return () => clearInterval(timer);
+  }
 
-    if (!row?.refreshToken) {
-      throw new SaxoNotConnectedError(
-        'Saxo is not connected. Visit /api/saxo/connect once to authorise.'
-      );
+  private async accessToken(row = storedTokens(), rejectedToken?: string): Promise<string> {
+    if (!row?.refreshToken || row.environment !== this.config().environment || refreshExpired(row)) {
+      throw new SaxoNotConnectedError('Reconnect to Saxo in Settings to renew access.');
     }
-
-    const expiresAt = row.accessTokenExpiresAt ? Date.parse(row.accessTokenExpiresAt) : 0;
-    if (row.accessToken && expiresAt - EXPIRY_SKEW_MS > Date.now()) {
-      return row.accessToken;
-    }
-
+    const expiresAt = Math.min(Date.parse(row.accessTokenExpiresAt ?? ''), Date.parse(row.refreshTokenExpiresAt ?? ''));
+    if (row.accessToken && row.accessToken !== rejectedToken && expiresAt - EXPIRY_SKEW_MS > Date.now()) return row.accessToken;
     if (this.refreshInFlight) return this.refreshInFlight;
 
-    this.refreshInFlight = this.refreshAccessToken(row.refreshToken).finally(() => {
+    this.refreshInFlight = this.refreshAccessToken(row, row.refreshToken).finally(() => {
       this.refreshInFlight = null;
     });
     return this.refreshInFlight;
   }
 
-  private async refreshAccessToken(refreshToken: string): Promise<string> {
-    const cfg = this.config();
+  private async refreshAccessToken(row: TokenRow, refreshToken: string): Promise<string> {
+    const now = Date.now();
+    // A successful exchange sets both timestamps together. Advance updatedAt alone to
+    // reserve this rotation across processes until the request times out.
+    if (row.updatedAt !== row.lastRefreshedAt && now - Date.parse(row.updatedAt) < CHECK_INTERVAL_MS) {
+      throw new Error('Saxo is renewing access. Retry shortly.');
+    }
+    const updatedAt = new Date(now === Date.parse(row.updatedAt) ? now + 1 : now).toISOString();
+    if (!updateSession({ refreshToken, updatedAt: row.updatedAt }, { updatedAt })) {
+      throw new Error('Saxo session changed. Retry shortly.');
+    }
+
+    const session = { refreshToken, updatedAt };
     const body = new URLSearchParams({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
-      redirect_uri: cfg.redirectUri,
+      redirect_uri: this.config().redirectUri,
     });
-
     try {
       const token = await this.postToken(body);
-      await this.persistTokens(token);
+      this.persistTokens(token, session);
       logger.info('Saxo access token refreshed');
       return token.access_token;
     } catch (err) {
-      // A failed refresh usually means the token was rotated out from under us
-      // or has expired — both need a browser re-auth, so record it plainly
-      // rather than leaving a silent gap.
-      const message = err instanceof Error ? err.message : String(err);
-      await db
-        .update(schema.saxoTokens)
-        .set({ lastError: message.slice(0, 500), updatedAt: new Date().toISOString() })
-        .where(eq(schema.saxoTokens.id, TOKEN_ROW_ID));
-      throw new SaxoNotConnectedError(
-        `Saxo refresh failed — re-authorise at /api/saxo/connect. (${message})`
-      );
+      // Do not retry a refused grant or reuse a rotated token after an invalid success response.
+      if (err instanceof SaxoTokenError && [200, 400, 401, 403].includes(err.status ?? 0)) {
+        endSession(session);
+        throw new SaxoNotConnectedError(RECONNECT);
+      }
+      updateSession(session, { lastError: RETRY, updatedAt: new Date().toISOString() });
+      if (err instanceof SaxoTokenError) throw new Error(RETRY, { cause: err });
+      throw err;
     }
   }
 
@@ -317,39 +358,36 @@ class SaxoClient {
 
   /** Authenticated GET against the OpenAPI gateway. Read-only by construction. */
   async get<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
-    const token = await this.accessToken();
-    await this.throttle();
-
     const url = `${this.urls().gateway}${path.startsWith('/') ? path : `/${path}`}`;
-    try {
-      const { data } = await this.http.get<T>(url, {
-        params,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          // Identical requests inside 15s otherwise collide with a 409.
-          'x-request-id': randomUUID(),
-        },
-      });
-      return data;
-    } catch (err) {
-      if (err instanceof AxiosError) {
-        const status = err.response?.status;
-        if (status === 429) {
-          const reset = err.response?.headers?.['x-ratelimit-session-reset'];
-          throw new Error(`Saxo rate limit hit on ${path}; retry in ${reset ?? 'a moment'}s`, { cause: err });
+    let token = await this.accessToken();
+    // A gateway can reject an access token before its reported expiry. Retry once
+    // with the replacement, sharing any rotation already started by the timer.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await this.throttle();
+      try {
+        const { data } = await this.http.get<T>(url, {
+          params,
+          maxRedirects: 0,
+          signal: AbortSignal.timeout(30_000),
+          headers: { Authorization: `Bearer ${token}`, 'x-request-id': randomUUID() },
+        });
+        return data;
+      } catch (err) {
+        const status = err instanceof AxiosError ? err.response?.status : undefined;
+        if (status !== 401) {
+          const message = status === 429 ? 'Saxo rate limit reached. Retry shortly.'
+            : `Saxo portfolio request failed: ${status ?? 'no response'}`;
+          // eslint-disable-next-line preserve-caught-error -- the original error contains the bearer token.
+          throw new Error(message);
         }
-        if (status === 401) {
-          throw new SaxoNotConnectedError(
-            `Saxo rejected the access token on ${path} — re-authorise at /api/saxo/connect.`
-          );
-        }
-        throw new Error(
-          `Saxo GET ${path} failed: ${status} ${JSON.stringify(err.response?.data ?? {})}`,
-          { cause: err }
-        );
+        if (attempt === 0) token = await this.accessToken(storedTokens(), token);
       }
-      throw err;
     }
+    const row = storedTokens();
+    if (row?.accessToken === token && row.refreshToken) {
+      endSession({ refreshToken: row.refreshToken, updatedAt: row.updatedAt });
+    }
+    throw new SaxoNotConnectedError(RECONNECT);
   }
 }
 

@@ -169,6 +169,81 @@ describe('refreshPrices', () => {
     expect(findTicker).toHaveBeenCalledTimes(1);
   });
 
+  describe('Saxo listings without an ISIN', () => {
+    const listing = {
+      securityName: 'Saxo Example', assetClass: 'Stock', saxoSymbol: 'ABC:xnas',
+      snapshotDate: '2026-05-31', marketPrice: 100, currency: 'USD',
+    };
+
+    it.each([
+      ['ABC:XNAS', 'ABC'], ['ABC:xvtx', 'ABC.SW'], ['ABC:xams', 'ABC.AS'],
+      ['A'.repeat(17) + ':xswx', 'A'.repeat(17) + '.SW'], ['A'.repeat(18) + ':xswx', null],
+      ['ABC:xxxx', null], ['ABC', null], ['ABC/X:xnas', null], [null, null],
+    ])('accepts only a supported ticker and exchange for %s', async (saxoSymbol, ticker) => {
+      await db.insert(schema.holdings).values({ ...listing, saxoSymbol });
+      expect((await first())?.ticker).toBe(ticker);
+    });
+
+    it.each([
+      { assetClass: 'CfdOnStock' }, { marketPrice: null }, { marketPrice: 0 }, { marketPrice: -1 },
+    ])('skips unsupported holdings %j', async (overrides) => {
+      await db.insert(schema.holdings).values({ ...listing, ...overrides });
+      await refreshPrices();
+      expect(getQuote).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [80, 'USD', 80], [79.9, 'USD', null], [120, 'USD', 120], [120.1, 'USD', null],
+      [100, 'CHF', null], [100, null, null],
+    ] as const)('checks a quote at %s %s before saving and when reading the cache', async (amount, currency, expected) => {
+      await db.insert(schema.holdings).values(listing);
+      getQuote.mockResolvedValue(quote(amount, currency));
+      const { refreshed } = await refreshPrices();
+      expect(refreshed).toBe(expected === null ? 0 : 1);
+      if (expected === null) {
+        expect(db.select().from(schema.priceCache).all()).toEqual([]);
+        await db.insert(schema.priceCache).values({ ticker: 'ABC', currency, currentPrice: amount, fetchedAt: '2026-06-01' });
+      }
+      expect((await first())?.livePrice).toBe(expected);
+    });
+
+    it('uses one currency-checked Yahoo quote for a shared ticker even with Finnhub enabled', async () => {
+      await db.insert(schema.holdings).values([listing, { ...listing, isin: ISIN, saxoSymbol: 'XYZ:xnas' }]);
+      await setISINMapping(ISIN, 'ABC');
+      vi.mocked(finnhubClient.getQuote).mockResolvedValue(quote(111, null));
+      expect(await refreshPrices()).toEqual({ refreshed: 1, errors: [] });
+      expect(getQuote).toHaveBeenCalledExactlyOnceWith('ABC');
+      expect(finnhubClient.getQuote).not.toHaveBeenCalled();
+      expect((await getHoldings()).map((h) => [h.ticker, h.livePrice, h.livePriceCurrency])).toEqual([
+        ['ABC', 110, 'USD'], ['ABC', 110, 'USD'],
+      ]);
+    });
+
+    it('still refreshes an ISIN mapping when Yahoo cannot quote the shared Saxo listing', async () => {
+      await db.insert(schema.holdings).values([listing, { ...listing, isin: ISIN }]);
+      await setISINMapping(ISIN, 'ABC');
+      getQuote.mockResolvedValue(null);
+      vi.mocked(finnhubClient.getQuote).mockResolvedValue(quote(111, null));
+      expect(await refreshPrices()).toEqual({ refreshed: 1, errors: ['No matching quote for ABC'] });
+      expect((await getHoldings()).map((h) => h.livePrice)).toEqual([null, 111]);
+    });
+
+    it('stops issuing Saxo lookups at the shared lookup deadline', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        await db.insert(schema.holdings).values([listing, { ...listing, saxoSymbol: 'XYZ:xnas' }]);
+        getQuote.mockImplementation(async () => {
+          vi.setSystemTime(Date.now() + 10_000);
+          return null;
+        });
+        expect(await refreshPrices()).toEqual({ refreshed: 0, errors: ['No matching quote for ABC'] });
+        expect(getQuote).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it.each([[80, 'AAA'], [79.9, null], [120, 'AAA'], [120.1, null]])(
     'compares a quote of %d with a broker price of 100', async (price, ticker) => {
       await hold();

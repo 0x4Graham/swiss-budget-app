@@ -33,7 +33,10 @@ export interface ApiKeyStatus {
 export interface SaxoStatus {
   configured: boolean;
   connected: boolean;
+  environment: 'live' | 'sim' | null;
+  syncing: boolean;
   refreshTokenExpired: boolean;
+  refreshTokenExpiresAt: string | null;
   /** The sign-in must start on the host in SAXO_REDIRECT_URI, which may differ from this page's. */
   connectUrl: string | null;
 }
@@ -93,6 +96,11 @@ export async function changeKeyProtection(action: 'encrypt' | 'unlock' | 'decryp
 
 export async function fetchSaxoStatus(): Promise<SaxoStatus> {
   const res = await api.get<{ success: boolean; data: SaxoStatus }>('/saxo/status');
+  return res.data.data;
+}
+
+export async function syncSaxo() {
+  const res = await api.post<{ data: { positions: number; accountsUpdated: number } }>('/saxo/sync');
   return res.data.data;
 }
 

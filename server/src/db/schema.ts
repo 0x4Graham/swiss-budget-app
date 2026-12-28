@@ -63,6 +63,8 @@ export const holdings = sqliteTable('holdings', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   securityName: text('security_name').notNull(),
   isin: text('isin'),
+  /** Exchange-qualified symbol from Saxo, for quotes when its UIC has no known ISIN. */
+  saxoSymbol: text('saxo_symbol'),
   assetClass: text('asset_class'),
   currency: text('currency').notNull(),
   quantity: real('quantity'),
